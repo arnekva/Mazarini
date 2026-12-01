@@ -149,6 +149,8 @@ export interface MazariniUser {
     userSettings?: IUserSettings
     effects?: IUserEffects
     christmasCalendar?: UserCalendarGift[]
+    /** When christmasCalendar was made (ISO date). A calendar from an earlier year is replaced automatically from 1 December. */
+    christmasCalendarCreated?: string
     dailyGameStats?: IDailyGameStats
     ccg?: ICCGUserData
     /** Set by the daily-hub web app while a More or Less round is in progress; cleared on finish or by the daily reset job. */
