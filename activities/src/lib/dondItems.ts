@@ -40,8 +40,8 @@ const chest = (quality: "basic" | "premium" | "elite"): Omit<DondEffect, "id"> =
   loot: { type: "chest", quality },
 })
 
-/** Velg MOL is temporarily disabled - flip to true (here and in components/MolChoice.tsx) to bring it back. */
-const MOL_CHOICE_ENABLED = false
+/** Set to false (here and in components/MolChoice.tsx) to take Velg MOL out again. */
+const MOL_CHOICE_ENABLED = true
 
 /** Very high reward (high tier only): a token to pick tomorrow's More or Less category - see lib/molChoice.ts. Also a chest effect in the bot. */
 const chooseMol: Omit<DondEffect, "id"> = {

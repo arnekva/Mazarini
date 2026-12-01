@@ -146,7 +146,11 @@ export class LootboxCommands extends AbstractCommands {
         const lootboxOwnerId = interaction.customId.split(';')[1]
         if (interaction.user.id === lootboxOwnerId) {
             const type = interaction.customId.split(';')[3]
-            interaction.message.edit({ components: [], content: `${type} er åpnet.` })
+            // Only remove the clicked button's row, so a message with several loot buttons (e.g. julekalender 24. desember) keeps the rest
+            const remainingRows = interaction.message.components.filter(
+                (row) => !('components' in row) || !row.components.some((component) => 'customId' in component && component.customId === interaction.customId)
+            )
+            interaction.message.edit({ components: remainingRows, content: `${type} er åpnet.` })
             if (type === 'box') await this.openAndRegisterLootbox(interaction)
             else if (type === 'chest') await this.openAndRegisterLootChest(interaction)
             else if (type === 'pack') await this.openAndRegisterLootPack(interaction)

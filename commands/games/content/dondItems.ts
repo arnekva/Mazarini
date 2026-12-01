@@ -144,7 +144,7 @@ export namespace DondItems {
                 return undefined
             },
         },
-          {
+        {
             label: '1x guaranteed colors',
             message: 'at din neste loot-item har garantert farge (gjelder ikke trade)',
             effect: (user: MazariniUser) => {
@@ -177,8 +177,7 @@ export namespace DondItems {
         },
         lootboxReward(LootboxQuality.Elite),
         lootchestReward(LootboxQuality.Premium),
-        // Velg MOL is temporarily disabled - uncomment to bring it back (also MOL_CHOICE_ENABLED in activities)
-        // chooseMolReward,
+        chooseMolReward,
     ]
 
     /** Basic chests: very low / low. Premium: medium. Elite: high. Lootboxes and lootchests are left out - a chest doesn't hand out more chests. */
