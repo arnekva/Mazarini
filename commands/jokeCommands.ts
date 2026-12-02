@@ -249,7 +249,7 @@ export class JokeCommands extends AbstractCommands {
         const endDate = `${new Date().getFullYear()}-12-25 00:01`
         const isValidTimeFrame = DateUtils.currentDateIsBetween(
             moment(`30-11-${new Date().getFullYear()} 23:59`, 'DD-MM-YYYY HH:mm'),
-            moment(endDate, 'DD-MM-YYYY HH:mm')
+            moment(endDate, 'YYYY-MM-DD HH:mm')
         )
 
         const calcSlurks = (d1: Moment) => {

@@ -16,7 +16,7 @@ export class PatchNotes extends AbstractCommands {
         super(client)
     }
 
-    public static readonly currentVersion = '37.0.4'
+    public static readonly currentVersion = '37.0.5'
 
     static getCurrentPatchNotes() {
         const container = new SimpleContainer()
@@ -25,7 +25,7 @@ export class PatchNotes extends AbstractCommands {
 
         container.addComponent(text1, 'header')
 
-        const text = new TextDisplayBuilder().setContent(['* Lootflasjon 1.0'].join('\n'))
+        const text = new TextDisplayBuilder().setContent(['* Du kan nå tape Whamageddon igjen. <:yikes:1439245867390341247>'].join('\n'))
         container.addSeparator()
         container.addComponent(text, 'currentPatchNotes')
 
