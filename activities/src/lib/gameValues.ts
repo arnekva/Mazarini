@@ -32,16 +32,38 @@ export const countryChallengeValues = {
 }
 
 export const moreOrLessValues = {
+  /** Mirrors GameValues.moreOrLess.twoMOLCategories in the bot's general/values.ts - change both together. true: a short and a long category
+   * every day, picked between on the More or Less page. false: one category, like before. */
+  twoMOLCategories: true,
+  /** A category with at least this many items is a long one (GameValues.moreOrLess.longCategoryThreshold). */
+  longCategoryThreshold: 50,
+  /** Finishing a category (the first time that day) also gives a Deal or No Deal token, its tier set by how many items the category has:
+   * the first step whose `below` the count is under, else `otherwise`. Mirrors GameValues.moreOrLess.completionDond in the bot. */
+  completionDond: {
+    steps: [
+      { below: 20, tier: "basic" }, // short, under 20 items: up to 10k
+      { below: 35, tier: "premium" }, // short, 20-34: up to 20k
+      { below: 120, tier: "elite" }, // short 35-49, and long under 120: up to 50k
+    ] as { below: number; tier: DondTier }[],
+    otherwise: "legendary" as DondTier, // long, 120+: up to 100k
+  },
   rewards: {
-    tier1: 200, // 1-10
-    tier2: 200, // 11-20
-    tier3: 200, // 21-30
+    tier1: 400, // 1-10
+    tier2: 300, // 11-20
+    tier3: 250, // 21-30
     tier4: 200, // 31-40
-    tier5: 200, // 41-50
+    tier5: 150, // 41-50
     tier6: 50, // 51+
     completed: 1000, // flat bonus for completing the category the first time today
   },
 }
+
+/** The Deal or No Deal tier finishing a More or Less category of this many items gives. */
+export const molCompletionDondTier = (items: number): DondTier =>
+  moreOrLessValues.completionDond.steps.find((s) => items < s.below)?.tier ?? moreOrLessValues.completionDond.otherwise
+
+/** "Deal or No Deal (opptil 50 000)" - a tier as players know it, by its top case. */
+export const dondTierLabel = (tier: DondTier) => `Deal or No Deal (opptil ${Math.max(...DOND_CASES[tier]).toLocaleString("no-NO")})`
 
 export const CUSTOM_MOL_GAME_TAG = "CUSTOM_MAZARINI_GAME"
 

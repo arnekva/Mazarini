@@ -173,3 +173,84 @@
   font-weight: 700;
 }
 
+
+/* "Hvilken kategori vil du gjøre?" - the short/long choice at the top of the page (twoMOLCategories). */
+.slotRow {
+  display: flex;
+  gap: 10px;
+}
+
+.slotBtn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--card-border);
+  background: var(--surface);
+  color: inherit;
+  cursor: pointer;
+  text-align: center;
+  min-width: 0;
+}
+
+.slotBtn:hover:not(:disabled) {
+  border-color: var(--gold);
+}
+
+.slotBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.slotLabel {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.slotTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
+.slotSub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.slotHelp {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.slotBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.backBtn {
+  background: none;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.backBtn:hover {
+  color: inherit;
+}
+
+.slotTag {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold);
+}

@@ -84,6 +84,14 @@ export type GameValuesType = {
         shuffleIgnoresDigitsDefault: boolean
     }
     moreOrLess: {
+        /** true: two categories every day - a short one (fewer than longCategoryThreshold items) and a long one, each with its own
+         * results, winners, vote and Velg MOL. false: one category of any size, like before. Keep in step with activities/src/lib/gameValues.ts. */
+        twoMOLCategories: boolean
+        /** A category with at least this many items is a long one. */
+        longCategoryThreshold: number
+        /** Finishing a category (the first time that day) also gives a Deal or No Deal token, the tier set by how many items the category has:
+         * the first step whose `below` the count is under, else `otherwise`. Keep in step with activities/src/lib/gameValues.ts. */
+        completionDond: { steps: { below: number; tier: 'basic' | 'premium' | 'elite' | 'legendary' }[]; otherwise: 'basic' | 'premium' | 'elite' | 'legendary' }
         rewards: {
             tier1: number
             tier2: number
@@ -308,12 +316,22 @@ export const GameValues: GameValuesType = {
 
     // More or Less
     moreOrLess: {
+        twoMOLCategories: true,
+        longCategoryThreshold: 50,
+        completionDond: {
+            steps: [
+                { below: 20, tier: 'basic' }, // short, under 20 items: up to 10k
+                { below: 35, tier: 'premium' }, // short, 20-34: up to 20k
+                { below: 120, tier: 'elite' }, // short 35-49, and long under 120: up to 50k
+            ],
+            otherwise: 'legendary', // long, 120+: up to 100k
+        },
         rewards: {
-            tier1: 300, // 1-10
+            tier1: 400, // 1-10
             tier2: 300, // 11-20
-            tier3: 300, // 21-30
-            tier4: 300, // 31-40
-            tier5: 300, // 41-50
+            tier3: 250, // 21-30
+            tier4: 200, // 31-40
+            tier5: 150, // 41-50
             tier6: 50, // 51+
             completed: 2500,
             bestAttempt: 4000,

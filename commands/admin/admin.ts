@@ -35,6 +35,7 @@ import { TextUtils } from '../../utils/textUtils'
 import { DealOrNoDeal, DonDQuality } from '../games/dealOrNoDeal'
 import { SpecialChests } from '../store/specialChests'
 import { MoreOrLess } from '../games/moreOrLess'
+import { GameValues } from '../../general/values'
 import { LootboxCommands, LootType } from '../store/lootboxCommands'
 
 const { ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js')
@@ -467,14 +468,11 @@ Bruk den i Activities for å spille.`
                 ephemeral: true,
             })
         }
-        const storage = await this.client.database.getStorage()
-        await this.client.database.updateStorage({
-            moreOrLess: {
-                ...storage.moreOrLess,
-                forcedNext: game,
-            },
-        })
-        this.messageHelper.replyToInteraction(interaction, `Morgendagens more or less er nå satt til **${game.title}** (\`${game.slug}\`).`, {
+        // With two categories it goes in the one its size belongs to
+        const slot = MoreOrLess.slotFor(game)
+        await this.client.database.updateData(MoreOrLess.slotUpdates(slot, { forcedNext: game }))
+        const which = GameValues.moreOrLess.twoMOLCategories ? ` (${MoreOrLess.slotLabel(slot).toLowerCase()}, ${game.totalEntries} elementer)` : ''
+        this.messageHelper.replyToInteraction(interaction, `Morgendagens more or less${which} er nå satt til **${game.title}** (\`${game.slug}\`).`, {
             hasBeenDefered: true,
             ephemeral: true,
         })
@@ -490,16 +488,15 @@ Bruk den i Activities for å spille.`
             return this.messageHelper.replyToInteraction(interaction, `\`${slug}\` er allerede blacklistet.`, { hasBeenDefered: true, ephemeral: true })
         }
         const blacklist = [...existing, slug]
-        // Also strip it from any currently pending vote, so people can't vote for something that just got blacklisted
-        const vote = storage.moreOrLess.vote
-        const updatedVote = vote ? { ...vote, candidates: vote.candidates.filter((c) => c.slug !== slug) } : vote
-        await this.client.database.updateStorage({
-            moreOrLess: {
-                ...storage.moreOrLess,
-                blacklist,
-                vote: updatedVote,
-            },
-        })
+        // Also strip it from any currently pending vote (in either category), so people can't vote for something that just got blacklisted
+        const updates: Record<string, unknown> = { '/other/moreOrLess/blacklist': blacklist }
+        for (const slot of MoreOrLess.slots()) {
+            const vote = MoreOrLess.slotState(storage, slot).vote
+            if (vote?.candidates.some((c) => c.slug === slug)) {
+                Object.assign(updates, MoreOrLess.slotUpdates(slot, { vote: { ...vote, candidates: vote.candidates.filter((c) => c.slug !== slug) } }))
+            }
+        }
+        await this.client.database.updateData(updates)
         this.messageHelper.replyToInteraction(interaction, `\`${slug}\` er nå lagt til i blacklisten.`, { hasBeenDefered: true, ephemeral: true })
         this.messageHelper.sendLogMessage(`${interaction.user.username} blacklistet ${slug}`)
     }
@@ -518,11 +515,11 @@ Bruk den i Activities for å spille.`
             slugs = MoreOrLess.getEffectiveBlacklist(storage)
         } else if (type === 'completed') {
             title = 'Spilte kategorier (denne runden)'
-            slugs = storage.moreOrLess.previous ?? []
+            slugs = Array.from(new Set(MoreOrLess.slots().flatMap((slot) => MoreOrLess.slotState(storage, slot).previous ?? [])))
         } else {
             title = 'Gjenstående kategorier (ikke spilt ennå)'
             const blacklist = MoreOrLess.getEffectiveBlacklist(storage)
-            const previous = storage.moreOrLess.previous ?? []
+            const previous = MoreOrLess.slots().flatMap((slot) => MoreOrLess.slotState(storage, slot).previous ?? [])
             slugs = allGames.map((g) => g.slug).filter((slug) => !blacklist.includes(slug) && !previous.includes(slug))
         }
 

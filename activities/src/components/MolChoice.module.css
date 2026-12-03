@@ -49,3 +49,17 @@
   color: var(--red);
   font-size: 13px;
 }
+
+/* One category's pick, when there are two a day */
+.slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--card-border);
+}
+
+.slotTitle {
+  font-size: 13px;
+  font-weight: 800;
+}

@@ -489,8 +489,9 @@ export class DatabaseHelper {
     }
 
     /** Calls `callback` when tomorrow's More or Less category gets locked by someone's "Velg MOL" token (or unlocked again by the daily job). */
-    public subscribeToMolLock(callback: (lockedBy: { id: string; name: string } | null) => void): Unsubscribe {
-        return this.db.subscribeToMolLock(callback)
+    /** `long`: the long category's lock (GameValues.moreOrLess.twoMOLCategories) rather than the short (or only) one's. */
+    public subscribeToMolLock(callback: (lockedBy: { id: string; name: string } | null) => void, long = false): Unsubscribe {
+        return this.db.subscribeToMolLock(callback, long)
     }
 
     /** Takes everything the Activities app has queued up for the pot (other/deathrollPotPending) and returns it. The pending
