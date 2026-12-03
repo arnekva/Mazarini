@@ -16,7 +16,7 @@ export class PatchNotes extends AbstractCommands {
         super(client)
     }
 
-    public static readonly currentVersion = '37.0.5'
+    public static readonly currentVersion = '37.1.0'
 
     static getCurrentPatchNotes() {
         const container = new SimpleContainer()
@@ -25,7 +25,23 @@ export class PatchNotes extends AbstractCommands {
 
         container.addComponent(text1, 'header')
 
-        const text = new TextDisplayBuilder().setContent(['* Du kan nå tape Whamageddon igjen. <:yikes:1439245867390341247>'].join('\n'))
+        const text = new TextDisplayBuilder().setContent(
+            [
+                '*Denne er dedikert til Thomas, som ville ha to MoL om dagen. Værsågod!* 💙',
+                '',
+                '**More or Less x2**',
+                '* Det er nå **to** MoL hver dag: en kort kategori (under 50) og en lang (50+)',
+                '* Velg hvilken du vil spille når du åpner MoL i appen. Du kan konkurrere i begge to, og vinnerne er uavhengige av hverandre',
+                '* Egne resultater, egen avstemning kl 18 og egen ban-knapp for hver kategori',
+                '* Velg MOL: ett token per kategori. Har du to tokens kan du velge begge',
+                '',
+                '**Belønninger**',
+                '* Fullfører du en kategori får du en Deal or No Deal i tillegg til bonusen:',
+                '  * Kort: under 20 → opptil 10k, under 35 → opptil 20k, under 50 → opptil 50k',
+                '  * Lang: under 120 → opptil 50k, 120+ → opptil 100k',
+                '* Chips per riktige: 400 (1-10), 300 (11-20), 250 (21-30), 200 (31-40), 150 (41-50)',
+            ].join('\n')
+        )
         container.addSeparator()
         container.addComponent(text, 'currentPatchNotes')
 
