@@ -98,7 +98,7 @@ export const DOND_TIER_K: Record<DondTier, number> = { basic: 10, premium: 20, e
 
 // Mirrors general/values.ts (blackjack) in the bot repo.
 export const blackjackValues = {
-  deathrollRefundEnabled: false, // "tilbakelegg": half of a lost deathroll-pot stake goes back to the pot
+  deathrollRefundEnabled: true, // "tilbakelegg": half of a lost deathroll-pot stake goes back to the pot
 }
 
 // Payouts mirror the bot's /rulett (commands/money/gamblingCommands.ts); the timings are specific to the shared table.
