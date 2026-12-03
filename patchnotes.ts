@@ -27,7 +27,7 @@ export class PatchNotes extends AbstractCommands {
 
         const text = new TextDisplayBuilder().setContent(
             [
-                '*Denne er dedikert til Thomas, som ville ha to MoL om dagen. Værsågod!* 💙',
+                '*Denne er dedikert til min autistiske venn Thomas, som ville ha to MoL om dagen - én kort og én lang, delt på nøyaktig 50. Værsågod!* 💙',
                 '',
                 '**More or Less x2**',
                 '* Det er nå **to** MoL hver dag: en kort kategori (under 50) og en lang (50+)',
