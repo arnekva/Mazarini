@@ -188,7 +188,10 @@ export interface DeckEditorCard {
     rarity?: ItemRarity
 }
 export interface IDailyGameStats {
+    /** The (short) More or Less category - or the only one, with GameValues.moreOrLess.twoMOLCategories off */
     moreOrLess?: IMoreOrLessStats
+    /** The long More or Less category (twoMOLCategories). Written by the Activities app (lib/moreOrLessHandler.ts) */
+    moreOrLessLong?: IMoreOrLessStats
     mastermind?: IMastermindStats
     /** Daily-hub challenges: several items per game (see IDailyHubCountryChallenge.items) */
     flag?: IDailyHubGameStats
@@ -475,6 +478,9 @@ export interface MazariniStorage {
         currentChosenBy?: { id: string; name: string } | null
         /** Vote to permanently ban the category that just closed, opened alongside the 05:00 "gårsdagens kategori" results. Replaced the next time that job runs. */
         banVote?: IMoreOrLessBanVote | null
+        /** The long category's own copy of the fields above (GameValues.moreOrLess.twoMOLCategories) - the ones above are then the short category's.
+         * blacklist is shared by both. Read and written through MoreOrLess.slotState / MoreOrLess.updateSlot. */
+        long?: IMoreOrLessSlotState | null
     }
     mastermind?: string[]
     luckyWheel?: ILuckyWheelReward[]
@@ -588,6 +594,21 @@ export enum LuckyWheelRewardType {
     effect_lootbox_odds = 'effect_lootbox_odds',
 }
 
+/** Which of the day's two More or Less categories: 'short' (fewer than GameValues.moreOrLess.longCategoryThreshold items) or 'long'.
+ * With twoMOLCategories off there is only 'short', which then holds a category of any size. */
+export type MolSlot = 'short' | 'long'
+
+/** One category's day: what's being played, tomorrow's vote and Velg MOL lock, and the ban vote on yesterday's. See MazariniStorage.moreOrLess. */
+export interface IMoreOrLessSlotState {
+    current?: IMoreOrLess
+    previous?: string[]
+    vote?: IMoreOrLessVote | null
+    forcedNext?: IMoreOrLess | null
+    forcedNextBy?: { id: string; name: string; at?: number } | null
+    currentChosenBy?: { id: string; name: string } | null
+    banVote?: IMoreOrLessBanVote | null
+}
+
 export interface IMoreOrLessVote {
     /** The 3 candidate categories put up for vote, fully validated so the winner can be used directly */
     candidates: IMoreOrLess[]
@@ -598,6 +619,8 @@ export interface IMoreOrLessVote {
 }
 
 export interface IMoreOrLessBanVote {
+    /** Which category it was - missing on a ban vote from before there were two */
+    slot?: MolSlot
     slug: string
     title: string
     /** Snapshot of userIds who played this category, taken when it closes (their `attempted` flag gets reset right after) - only they may vote to ban it */

@@ -1,4 +1,3 @@
-import { ActionRowBuilder, ButtonBuilder } from 'discord.js'
 import moment from 'moment'
 import fetch from 'node-fetch'
 import { rapidApiKey, rapidApiKey2 } from '../client-env'
@@ -11,7 +10,7 @@ import { RocketLeagueCommands } from '../commands/gaming/rocketleagueCommands'
 import { GameValues } from '../general/values'
 import { EmojiHelper, JobStatus } from '../helpers/emojiHelper'
 import { MessageHelper } from '../helpers/messageHelper'
-import { IMoreOrLess, IMoreOrLessBanVote, MazariniStorage, MazariniUser, RocketLeagueTournament } from '../interfaces/database/databaseInterface'
+import { IMoreOrLess, IMoreOrLessBanVote, IMoreOrLessSlotState, MazariniStorage, MazariniUser, MolSlot, RocketLeagueTournament } from '../interfaces/database/databaseInterface'
 import { DateUtils } from '../utils/dateUtils'
 import { EmbedUtils } from '../utils/embedUtils'
 import { ChannelIds, MentionUtils, ThreadIds } from '../utils/mentionUtils'
@@ -299,24 +298,27 @@ export class DailyJobs {
     }
 
     /**
-     * Resolves tomorrow's More or Less category from the previous evening's vote (if one was cast).
-     * A candidate is blacklisted for good only if it got zero regular votes AND every single person who
+     * Resolves tomorrow's More or Less category (for one of the day's categories - see GameValues.moreOrLess.twoMOLCategories) from the previous
+     * evening's vote (if one was cast). A candidate is blacklisted for good only if it got zero regular votes AND every single person who
      * cast a category vote also voted to blacklist it (100% agreement). Any candidate that survives is
      * eligible to win, and the one with the most regular votes does.
      * Falls back to the old random pick if no vote is pending (e.g. the feature just got enabled).
      */
     private async resolveNextMoreOrLessGame(
-        storage: MazariniStorage
-    ): Promise<{ game: IMoreOrLess; blacklist: string[]; blacklistedTitles: string[] }> {
-        const blacklist = storage.moreOrLess.blacklist ?? []
-        if (storage.moreOrLess.forcedNext) {
-            // An admin manually forced tomorrow's category - takes priority over any pending vote
-            return { game: storage.moreOrLess.forcedNext, blacklist, blacklistedTitles: [] }
+        state: IMoreOrLessSlotState,
+        slot: MolSlot,
+        blacklist: string[]
+    ): Promise<{ game: IMoreOrLess | undefined; blacklist: string[]; blacklistedTitles: string[] }> {
+        const label = GameValues.moreOrLess.twoMOLCategories ? ` (${MoreOrLess.slotLabel(slot).toLowerCase()})` : ''
+        const previous = state.previous ?? []
+        if (state.forcedNext) {
+            // An admin manually forced tomorrow's category, or someone used a "Velg MOL" token - takes priority over any pending vote
+            return { game: state.forcedNext, blacklist, blacklistedTitles: [] }
         }
-        const vote = storage.moreOrLess.vote
+        const vote = state.vote
         if (!vote || vote.candidates.length === 0) {
-            const game = await MoreOrLess.getNewMoreOrLessGame(storage.moreOrLess.previous, [...blacklist, ...MoreOrLess.defaultBlacklistSeed])
-            this.messageHelper.sendLogMessage(`Kategori ${game.title} ble tilfeldig valgt og blir dagens MOL (ingen avstemning var aktiv)`)
+            const game = await MoreOrLess.getNewMoreOrLessGame(previous, [...blacklist, ...MoreOrLess.defaultBlacklistSeed], slot)
+            if (game) this.messageHelper.sendLogMessage(`Kategori ${game.title} ble tilfeldig valgt og blir dagens MOL${label} (ingen avstemning var aktiv)`)
             return { game, blacklist, blacklistedTitles: [] }
         }
 
@@ -343,9 +345,9 @@ export class DailyJobs {
         const blacklistedTitles = newlyBlacklisted.map((c) => c.title)
 
         if (remainingCandidates.length === 0) {
-            const game = await MoreOrLess.getNewMoreOrLessGame(storage.moreOrLess.previous, [...newBlacklist, ...MoreOrLess.defaultBlacklistSeed])
+            const game = await MoreOrLess.getNewMoreOrLessGame(previous, [...newBlacklist, ...MoreOrLess.defaultBlacklistSeed], slot)
             this.messageHelper.sendLogMessage(
-                `Kategoriene ${blacklistedTitles.join(', ')} ble blacklistet, og kategori ${game.title} ble tilfeldig valgt`
+                `Kategoriene ${blacklistedTitles.join(', ')} ble blacklistet, og kategori ${game?.title ?? '(ingen)'} ble tilfeldig valgt${label}`
             )
             return { game, blacklist: newBlacklist, blacklistedTitles }
         }
@@ -356,169 +358,23 @@ export class DailyJobs {
         if (blacklistedTitles.length > 0) {
             this.messageHelper.sendLogMessage(`Kategoriene ${blacklistedTitles.join(', ')} ble blacklistet`)
         }
-        this.messageHelper.sendLogMessage(`Kategori ${game.title} vant med ${maxVotes} stemmer og blir dagens MOL`)
+        this.messageHelper.sendLogMessage(`Kategori ${game.title} vant med ${maxVotes} stemmer og blir dagens MOL${label}`)
         return { game, blacklist: newBlacklist, blacklistedTitles }
     }
 
+    /** Closes yesterday's More or Less - each of the day's categories on its own (GameValues.moreOrLess.twoMOLCategories): its winners, its
+     * results message and ban vote, and its next category. They share the blacklist, so that's carried from one to the next and written once. */
     private async awardAndResetMoreOrLess(users: MazariniUser[]): Promise<JobStatus> {
-        const threadId = ThreadIds.MORE_OR_LESS
-        const usersWithStats = users.filter((user) => !user.userSettings?.excludeFromMoL).filter((user) => user.dailyGameStats?.moreOrLess?.attempted)
-        const attempted = (usersWithStats?.length ?? 0) > 0
-
-        const highestBestAttempt = Math.max(...usersWithStats.map((user) => user.dailyGameStats.moreOrLess.bestAttempt))
-        const topBestAttemptUsers = usersWithStats.filter((user) => user.dailyGameStats.moreOrLess.bestAttempt === highestBestAttempt)
-        //If we want to also sort by attempts, we can do that here. Uncomment these and switch to use topUsersWithLowestAttempts instead of topBestAttemptUsers
-        //in the forEach below
-
-        const boxWinners: string[] = []
-        const chestWinners: string[] = []
-        const lootboxes: {
-            boxes: ActionRowBuilder<ButtonBuilder>[]
-            chests: ActionRowBuilder<ButtonBuilder>[]
-        } = {
-            boxes: [],
-            chests: [],
-        }
-        //Currently no rewards for best attempts, but the code is here:
-        // const topUserAttempts = Math.min(...topBestAttemptUsers.map((user) => user.dailyGameStats.moreOrLess.numAttempts))
-        // const topUsersWithLowestAttempts = topBestAttemptUsers.filter((user) => user.dailyGameStats.moreOrLess.numAttempts === topUserAttempts)
-        // if (topBestAttemptUsers) {
-        //     topBestAttemptUsers.forEach((user) => {
-        //         const lootBtn = LootboxCommands.getLootRewardButton(
-        //             user.id,
-        //             'basic',
-        //             false,
-        //             `${UserUtils.findUserById(user.id, this.client).username} - lootbox`
-        //         )
-        //         lootboxes.boxes.push(lootBtn)
-        //         boxWinners.push(UserUtils.findUserById(user.id, this.client).username)
-        //         // this.messageHelper.sendMessage(ThreadIds.MORE_OR_LESS, { components: [lootBtn] })
-        //     })
-        // }
-
-        //Find highest first attempt
-        const highestFirstOrSecondAttempt = Math.max(
-            ...usersWithStats.map((user) => Math.max(user.dailyGameStats.moreOrLess.firstAttempt ?? 0, user.dailyGameStats.moreOrLess.secondAttempt ?? 0))
-        )
-        //Find all users with highest first
-        const topFirstUsers = usersWithStats
-            .filter((user) => !user.userSettings?.excludeFromMoL)
-            .filter(
-                (user) =>
-                    user.dailyGameStats.moreOrLess.firstAttempt === highestFirstOrSecondAttempt ||
-                    user.dailyGameStats.moreOrLess.secondAttempt === highestFirstOrSecondAttempt
-            )
-
-        //Find the BEST attempt of the users with the highest first score
-        const bestAttemptInBestFirstUsers = Math.max(...topFirstUsers.map((user) => user.dailyGameStats.moreOrLess.bestAttempt))
-
-        //Find all users with the best attempt in the best first users
-        const topFirstUsersWithBestTotalAttempts = topFirstUsers.filter((user) => user.dailyGameStats.moreOrLess.bestAttempt === bestAttemptInBestFirstUsers)
-
-        if (topFirstUsersWithBestTotalAttempts && usersWithStats.length > 1) {
-            topFirstUsersWithBestTotalAttempts.forEach((user) => {
-                user.ccg = { ...user.ccg, shards: (user.ccg?.shards ?? 0) + GameValues.moreOrLess.rewards.bestAttemptShards }
-                this.client.bank.giveMoney(user, GameValues.moreOrLess.rewards.bestAttempt)
-                chestWinners.push(UserUtils.findUserById(user.id, this.client).username)
-                // const lootBtn = LootboxCommands.getLootRewardButton(
-                //     user.id,
-                //     'basic',
-                //     true,
-                //     `${UserUtils.findUserById(user.id, this.client).username} - lootchest`
-                // )
-                // lootboxes.chests.push(lootBtn)
-            })
-        }
-
         const storage = await this.client.database.getStorage()
-        const { game, blacklist, blacklistedTitles } = await this.resolveNextMoreOrLessGame(storage)
-        const previous = storage.moreOrLess.previous.includes(game.slug) ? [] : [...storage.moreOrLess.previous]
-        previous.push(game.slug)
-        if (blacklistedTitles.length > 0) {
-            this.messageHelper.sendMessage(threadId, {
-                text: `Alle stemmer gikk til å blackliste kategorien${
-                    blacklistedTitles.length > 1 ? 'e' : ''
-                } ${blacklistedTitles.join(', ')}, som nå er fjernet for godt.`,
-            })
+        let blacklist = storage.moreOrLess.blacklist ?? []
+        const updates: Record<string, unknown> = {}
+        for (const slot of MoreOrLess.slots()) {
+            const result = await this.closeMoreOrLessCategory(users, storage, slot, blacklist)
+            blacklist = result.blacklist
+            Object.assign(updates, result.updates)
         }
-
-        let description = `Ingen forsøk ble gjort på gårsdagens tema *${storage.moreOrLess.current.title}*`
-        if (attempted) {
-            const sortedUsers = usersWithStats.sort((a, b) => {
-                const aBest = Math.max(a.dailyGameStats.moreOrLess.firstAttempt ?? 0, a.dailyGameStats.moreOrLess.secondAttempt ?? 0)
-                const bBest = Math.max(b.dailyGameStats.moreOrLess.firstAttempt ?? 0, b.dailyGameStats.moreOrLess.secondAttempt ?? 0)
-                return bBest - aBest
-            })
-
-            const results = sortedUsers
-                .map(
-                    (user) =>
-                        // Someone who played once has no second attempt - and Math.max with a missing value is NaN.
-                        `${UserUtils.findUserById(user.id, this.client)}: ${Math.max(
-                            user.dailyGameStats.moreOrLess.firstAttempt ?? 0,
-                            user.dailyGameStats.moreOrLess.secondAttempt ?? 0
-                        )}`
-                )
-                .join('\n')
-
-            // const bestTotalWinners = boxWinners.join(' og ')
-            if (usersWithStats.length < 2) {
-                description = `Bare ${usersWithStats.length} spiller spilte gårsdagens *${storage.moreOrLess.current.title}*, ingen premie deles ut.\nResultater:\n${results}`
-            } else {
-                const firstAttemptWinners = chestWinners.join(' og ')
-                description =
-                    `Gratulerer til gårsdagens vinner${chestWinners.length > 1 ? 'e' : ''} for beste første forsøk på *${
-                        storage.moreOrLess.current.title
-                    }*, ${firstAttemptWinners}, som vinner ${GameValues.moreOrLess.rewards.bestAttempt} chips og ${
-                        GameValues.moreOrLess.rewards.bestAttemptShards
-                    } shards!` + `\nResultater:\n${results}`
-            }
-            // description += `\nGårsdagen vinner av beste forsøk er ${bestTotalWinners}, som vinner lootbox!`
-        }
-
-        // lootboxes.boxes.forEach((r) => {
-        //     this.messageHelper.sendMessage(threadId, { components: [r] })
-        // })
-
-        // Snapshotted here since usersWithStats' `attempted` flag gets reset below, once the new day's category takes over
-        // A category someone picked with a "Velg MOL" token can't be voted away the day after - that would waste the token
-        // Nor can one person alone - no ban button unless at least two played
-        const banVote: IMoreOrLessBanVote | null =
-            attempted && !storage.moreOrLess.currentChosenBy && usersWithStats.length >= MoreOrLess.minVotersToBlacklist
-            ? { slug: storage.moreOrLess.current.slug, title: storage.moreOrLess.current.title, eligibleVoters: usersWithStats.map((u) => u.id), votes: [] }
-            : null
-
-        const chosenBy = storage.moreOrLess.forcedNext ? storage.moreOrLess.forcedNextBy : undefined
-        const embed = EmbedUtils.createSimpleEmbed(
-            'More or Less',
-            description + `\n\nDagens tema er **${game.title}**${chosenBy ? ` (valgt av ${MentionUtils.mentionUser(chosenBy.id)} med Velg MOL)` : ''}`
-        )
-        this.messageHelper.sendMessage(threadId, { embed: embed, ...(banVote ? { components: [MoreOrLess.buildBanVoteButtonRow(banVote)] } : {}) })
-        this.client.database.updateStorage({
-            moreOrLess: {
-                current: game,
-                previous: previous,
-                blacklist: blacklist,
-                vote: null,
-                forcedNext: null,
-                // Firebase has no undefined - and the lock (forcedNextBy) is cleared simply by not being written back
-                currentChosenBy: storage.moreOrLess.forcedNext && storage.moreOrLess.forcedNextBy ? { id: storage.moreOrLess.forcedNextBy.id, name: storage.moreOrLess.forcedNextBy.name } : null,
-                banVote: banVote,
-            },
-        })
-
-        lootboxes.chests.forEach((r) => {
-            this.messageHelper.sendMessage(threadId, { components: [r] })
-        })
-
-        if (attempted) {
-            const updates = {}
-            usersWithStats.forEach((user) => {
-                const updatePath = this.client.database.getUserPathToUpdate(user.id, 'dailyGameStats')
-                updates[`${updatePath}/moreOrLess`] = { attempted: false, firstAttempt: 0, bestAttempt: 0, secondAttempt: null, numAttempts: 0 }
-            })
-            this.client.database.updateData(updates)
-        }
+        updates['/other/moreOrLess/blacklist'] = blacklist
+        await this.client.database.updateData(updates)
 
         // Clear any in-progress session left over from a round nobody finished before the day rolled
         // over - otherwise the next guess would be resolved against yesterday's category data.
@@ -532,6 +388,133 @@ export class DailyJobs {
         }
 
         return 'success'
+    }
+
+    private async closeMoreOrLessCategory(
+        users: MazariniUser[],
+        storage: MazariniStorage,
+        slot: MolSlot,
+        currentBlacklist: string[]
+    ): Promise<{ blacklist: string[]; updates: Record<string, unknown> }> {
+        const threadId = ThreadIds.MORE_OR_LESS
+        const statsKey = MoreOrLess.statsKey(slot)
+        const state = MoreOrLess.slotState(storage, slot)
+        const twoCategories = GameValues.moreOrLess.twoMOLCategories
+        const embedTitle = `More or Less${MoreOrLess.slotSuffix(slot)}`
+        const usersWithStats = users.filter((user) => !user.userSettings?.excludeFromMoL).filter((user) => user.dailyGameStats?.[statsKey]?.attempted)
+        const attempted = (usersWithStats?.length ?? 0) > 0
+
+        const chestWinners: string[] = []
+
+        //Find highest first attempt
+        const highestFirstOrSecondAttempt = Math.max(
+            ...usersWithStats.map((user) => Math.max(user.dailyGameStats[statsKey].firstAttempt ?? 0, user.dailyGameStats[statsKey].secondAttempt ?? 0))
+        )
+        //Find all users with highest first
+        const topFirstUsers = usersWithStats
+            .filter((user) => !user.userSettings?.excludeFromMoL)
+            .filter(
+                (user) =>
+                    user.dailyGameStats[statsKey].firstAttempt === highestFirstOrSecondAttempt ||
+                    user.dailyGameStats[statsKey].secondAttempt === highestFirstOrSecondAttempt
+            )
+
+        //Find the BEST attempt of the users with the highest first score
+        const bestAttemptInBestFirstUsers = Math.max(...topFirstUsers.map((user) => user.dailyGameStats[statsKey].bestAttempt))
+
+        //Find all users with the best attempt in the best first users
+        const topFirstUsersWithBestTotalAttempts = topFirstUsers.filter((user) => user.dailyGameStats[statsKey].bestAttempt === bestAttemptInBestFirstUsers)
+
+        if (topFirstUsersWithBestTotalAttempts && usersWithStats.length > 1) {
+            topFirstUsersWithBestTotalAttempts.forEach((user) => {
+                user.ccg = { ...user.ccg, shards: (user.ccg?.shards ?? 0) + GameValues.moreOrLess.rewards.bestAttemptShards }
+                this.client.bank.giveMoney(user, GameValues.moreOrLess.rewards.bestAttempt)
+                chestWinners.push(UserUtils.findUserById(user.id, this.client).username)
+            })
+        }
+
+        const resolved = await this.resolveNextMoreOrLessGame(state, slot, currentBlacklist)
+        const { blacklist, blacklistedTitles } = resolved
+        // Nothing could be picked (the API down and no custom category of the right size left) - keep playing the one there is
+        const game = resolved.game ?? state.current
+        const oldPrevious = state.previous ?? []
+        const previous = game ? (oldPrevious.includes(game.slug) ? [] : [...oldPrevious]) : oldPrevious
+        if (game) previous.push(game.slug)
+        if (blacklistedTitles.length > 0) {
+            this.messageHelper.sendMessage(threadId, {
+                text: `Alle stemmer gikk til å blackliste kategorien${
+                    blacklistedTitles.length > 1 ? 'e' : ''
+                } ${blacklistedTitles.join(', ')}, som nå er fjernet for godt.`,
+            })
+        }
+
+        const yesterdayTitle = state.current?.title ?? 'ukjent'
+        let description = `Ingen forsøk ble gjort på gårsdagens tema *${yesterdayTitle}*`
+        if (attempted) {
+            const sortedUsers = usersWithStats.sort((a, b) => {
+                const aBest = Math.max(a.dailyGameStats[statsKey].firstAttempt ?? 0, a.dailyGameStats[statsKey].secondAttempt ?? 0)
+                const bBest = Math.max(b.dailyGameStats[statsKey].firstAttempt ?? 0, b.dailyGameStats[statsKey].secondAttempt ?? 0)
+                return bBest - aBest
+            })
+
+            const results = sortedUsers
+                .map(
+                    (user) =>
+                        // Someone who played once has no second attempt - and Math.max with a missing value is NaN.
+                        `${UserUtils.findUserById(user.id, this.client)}: ${Math.max(
+                            user.dailyGameStats[statsKey].firstAttempt ?? 0,
+                            user.dailyGameStats[statsKey].secondAttempt ?? 0
+                        )}`
+                )
+                .join('\n')
+
+            if (usersWithStats.length < 2) {
+                description = `Bare ${usersWithStats.length} spiller spilte gårsdagens *${yesterdayTitle}*, ingen premie deles ut.\nResultater:\n${results}`
+            } else {
+                const firstAttemptWinners = chestWinners.join(' og ')
+                description =
+                    `Gratulerer til gårsdagens vinner${chestWinners.length > 1 ? 'e' : ''} for beste første forsøk på *${yesterdayTitle}*, ${firstAttemptWinners}, som vinner ${
+                        GameValues.moreOrLess.rewards.bestAttempt
+                    } chips og ${GameValues.moreOrLess.rewards.bestAttemptShards} shards!` + `\nResultater:\n${results}`
+            }
+        }
+
+        // Snapshotted here since usersWithStats' `attempted` flag gets reset below, once the new day's category takes over
+        // A category someone picked with a "Velg MOL" token can't be voted away the day after - that would waste the token
+        // Nor can one person alone - no ban button unless at least two played
+        const banVote: IMoreOrLessBanVote | null =
+            attempted && state.current && !state.currentChosenBy && usersWithStats.length >= MoreOrLess.minVotersToBlacklist
+                ? { slot, slug: state.current.slug, title: state.current.title, eligibleVoters: usersWithStats.map((u) => u.id), votes: [] }
+                : null
+
+        const chosenBy = state.forcedNext ? state.forcedNextBy : undefined
+        const todayLabel = twoCategories ? `Dagens ${MoreOrLess.slotLabel(slot).toLowerCase()}` : 'Dagens tema'
+        const embed = EmbedUtils.createSimpleEmbed(
+            embedTitle,
+            description +
+                `\n\n${todayLabel} er **${game?.title ?? 'ukjent'}**${chosenBy ? ` (valgt av ${MentionUtils.mentionUser(chosenBy.id)} med Velg MOL)` : ''}`
+        )
+        this.messageHelper.sendMessage(threadId, { embed: embed, ...(banVote ? { components: [MoreOrLess.buildBanVoteButtonRow(banVote)] } : {}) })
+
+        const updates: Record<string, unknown> = MoreOrLess.slotUpdates(slot, {
+            current: game,
+            previous: previous,
+            vote: null,
+            forcedNext: null,
+            // The Velg MOL lock is lifted - tomorrow's category is open again
+            forcedNextBy: null,
+            currentChosenBy: state.forcedNext && state.forcedNextBy ? { id: state.forcedNextBy.id, name: state.forcedNextBy.name } : null,
+            banVote: banVote,
+        })
+
+        if (attempted) {
+            usersWithStats.forEach((user) => {
+                const updatePath = this.client.database.getUserPathToUpdate(user.id, 'dailyGameStats')
+                updates[`${updatePath}/${statsKey}`] = { attempted: false, firstAttempt: 0, bestAttempt: 0, secondAttempt: null, numAttempts: 0 }
+            })
+        }
+
+        return { blacklist, updates }
     }
 
     public async runSpecificJobs(jobKeys: string[]): Promise<void> {

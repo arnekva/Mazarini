@@ -1,12 +1,14 @@
 "use client"
 
 import { callApi } from "@/lib/apiClient"
-import { moreOrLessValues } from "@/lib/gameValues"
+import { DondTier, dondTierLabel, moreOrLessValues } from "@/lib/gameValues"
 import { proxyImageUrl } from "@/lib/imgProxy"
 import { useEffect, useState } from "react"
 import contentStyles from "./GameContent.module.css"
-import { MOL_CHOICE_ENABLED, MolChoice } from "./MolChoice"
 import styles from "./MoreOrLessModal.module.css"
+
+/** Which of the day's categories - see MolSlot in lib/moreOrLessHandler.ts (a server-only file, so not imported here). */
+export type MolSlot = "short" | "long"
 
 interface Item {
   subject: string
@@ -46,6 +48,8 @@ interface GuessResponse {
   completedNow?: boolean
   /** First completion today - `reward` includes the flat completion bonus. */
   completionBonus?: boolean
+  /** The Deal or No Deal token that came with finishing the category, if it did. */
+  dondTier?: DondTier
   bestAttempt?: number
   numAttempts?: number
   liveReward?: number
@@ -76,6 +80,7 @@ interface RoundResult {
   correct: boolean
   completed: boolean
   completionBonus: boolean
+  dondTier?: DondTier
   reward: number
   /** How many were right in the round that just ended. */
   score: number
@@ -84,7 +89,8 @@ interface RoundResult {
   previous?: Item
 }
 
-export function MoreOrLessGame({ accessToken }: { accessToken: string }) {
+/** One category's game. `slot` picks the short or long category; with only one category a day it's always "short". */
+export function MoreOrLessGame({ accessToken, slot = "short" }: { accessToken: string; slot?: MolSlot }) {
   const [status, setStatus] = useState<StatusResponse | null>(null)
   const [liveStats, setLiveStats] = useState({ bestAttempt: 0, numAttempts: 0 })
   const [totalEntries, setTotalEntries] = useState<number | undefined>(undefined)
@@ -100,7 +106,14 @@ export function MoreOrLessGame({ accessToken }: { accessToken: string }) {
   const [isYear, setIsYear] = useState(false)
 
   async function loadStatus() {
-    const s = await callApi<StatusResponse>("/api/games/more-or-less/status", accessToken)
+    let s: StatusResponse
+    try {
+      s = await callApi<StatusResponse>(`/api/games/more-or-less/status?slot=${slot}`, accessToken)
+    } catch (err) {
+      // No category set yet (the first morning of a new one) and the like - shown in place of the game
+      setStatus({ error: err instanceof Error ? err.message : "Noe gikk galt" } as StatusResponse)
+      return
+    }
     setStatus(s)
     setLiveStats({ bestAttempt: s.stats.bestAttempt ?? 0, numAttempts: s.stats.numAttempts ?? 0 })
     setTotalEntries(s.category.totalEntries)
@@ -126,7 +139,7 @@ export function MoreOrLessGame({ accessToken }: { accessToken: string }) {
       window.removeEventListener("focus", onVisible)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accessToken])
+  }, [accessToken, slot])
 
   async function start() {
     setBusy(true)
@@ -134,7 +147,7 @@ export function MoreOrLessGame({ accessToken }: { accessToken: string }) {
       const res = await callApi<{ current: Item; next: Item; correctAnswers: number; totalEntries?: number; isYear?: boolean; error?: string }>(
         "/api/games/more-or-less/start",
         accessToken,
-        { method: "POST" }
+        { method: "POST", body: JSON.stringify({ slot }) }
       )
       if (res.error) {
         setStartError(res.error)
@@ -149,6 +162,8 @@ export function MoreOrLessGame({ accessToken }: { accessToken: string }) {
       setResult(null)
       if (res.totalEntries !== undefined) setTotalEntries(res.totalEntries)
       setIsYear(!!res.isYear)
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : "Klarte ikke å starte spillet")
     } finally {
       setBusy(false)
     }
@@ -161,7 +176,7 @@ export function MoreOrLessGame({ accessToken }: { accessToken: string }) {
     try {
       const res = await callApi<GuessResponse>("/api/games/more-or-less/guess", accessToken, {
         method: "POST",
-        body: JSON.stringify({ more }),
+        body: JSON.stringify({ more, slot }),
       })
 
       if (res.finished) {
@@ -174,6 +189,7 @@ export function MoreOrLessGame({ accessToken }: { accessToken: string }) {
           correct: !!res.correct,
           completed: !!res.completedNow,
           completionBonus: !!res.completionBonus,
+          dondTier: res.dondTier,
           reward: res.reward ?? 0,
           score: res.correctAnswers ?? correctAnswers,
           revealed: res.revealedNext,
@@ -234,8 +250,6 @@ export function MoreOrLessGame({ accessToken }: { accessToken: string }) {
       {result && <RoundResultCard result={result} strings={status.category.strings} isYear={isYear} best={liveStats.bestAttempt} />}
 
       {roundOver && <button className={styles.startBtn} type="button" disabled={busy} onClick={start}>Prøv igjen</button>}
-
-      {MOL_CHOICE_ENABLED && <MolChoice accessToken={accessToken} />}
     </>
   )
 }
@@ -268,7 +282,11 @@ function RoundResultCard({ result, strings, isYear, best }: { result: RoundResul
           {relation} {previous.subject} ({valueText(previous, strings, isYear)})
         </div>
       )}
-      {result.completionBonus && <div className={styles.resultCompare}>Fullført! Inkludert {moreOrLessValues.rewards.completed} chips i bonus.</div>}
+      {result.completionBonus && (
+        <div className={styles.resultCompare}>
+          Fullført! Inkludert {moreOrLessValues.rewards.completed} chips i bonus{result.dondTier ? <>, og du fikk en <strong>{dondTierLabel(result.dondTier)}</strong></> : null}.
+        </div>
+      )}
 
       <div className={styles.resultStats}>
         <div className={styles.resultStat}>

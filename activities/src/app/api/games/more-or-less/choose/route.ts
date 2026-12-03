@@ -12,5 +12,5 @@ export async function POST(request: Request) {
   if (error) return error
   const body = await request.json().catch(() => ({}))
   if (typeof body.slug !== "string" || !body.slug) return Response.json({ error: "Velg en kategori" }, { status: 400 })
-  return chooseMolCategory(user, body.slug)
+  return chooseMolCategory(user, body.slug, body.slot)
 }
