@@ -5,7 +5,8 @@
 // that one's a suffix match rather than an exact host. cdn.discordapp.com is player/spectator
 // avatars (see discordAvatarUrl in lib/discordAvatar.ts) - Discord's CDN would actually be allowed
 // directly by the CSP, but everything still goes through this same proxy for one consistent path.
-const ALLOWED_EXACT_HOSTS = ["flagcdn.com", "api.moreorless.io", "cdn.discordapp.com"]
+// i.scdn.co is Spotify's image CDN - the moreorless.io Spotify categories (Artist Popularity etc.) link their pictures straight to it.
+const ALLOWED_EXACT_HOSTS = ["flagcdn.com", "api.moreorless.io", "cdn.discordapp.com", "i.scdn.co"]
 const ALLOWED_HOST_SUFFIXES = [".pages.dev"]
 
 function isAllowedHost(hostname: string): boolean {
