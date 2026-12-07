@@ -1,4 +1,5 @@
 import { PutObjectCommandOutput } from '@aws-sdk/client-s3'
+import { ITrackedReward } from './rewardTracker'
 import { increment, Unsubscribe } from 'firebase/database'
 import moment from 'moment'
 import { database } from '../client-env'
@@ -528,6 +529,18 @@ export class DatabaseHelper {
     public async refreshPendingBlackjackAutoStart(userId: string) {
         const path = `other/pendingBlackjackAutoStart/${userId}`
         if (await this.db.getData(path, true)) await this.db.updateData({ [`/${path}/createdAt`]: Date.now() })
+    }
+
+    /** The /reward rewards still being tracked (see RewardTracker) - written on save/restart and hourly, not on every claim. */
+    public saveTrackedRewards(rewards: ITrackedReward[]) {
+        // The JSON round-trip strips `undefined` fields, which Firebase rejects outright. An empty list removes the node.
+        return this.db.updateData({ '/other/trackedRewards': JSON.parse(JSON.stringify(rewards)) })
+    }
+
+    public async getTrackedRewards(): Promise<ITrackedReward[]> {
+        const saved = await this.db.getData('/other/trackedRewards', true)
+        // Firebase hands an array back as an object if it ever has gaps
+        return saved ? (Object.values(saved) as ITrackedReward[]) : []
     }
 
     public async getDeathrollGames() {

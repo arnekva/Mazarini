@@ -1,4 +1,3 @@
-import { randomUUID } from 'crypto'
 import {
     ActionRowBuilder,
     ActivityType,
@@ -23,7 +22,8 @@ import { CCGCardGenerator } from '../../helpers/ccgCardGenerator'
 import { ClientHelper } from '../../helpers/clientHelper'
 import { ComponentsHelper } from '../../helpers/componentsHelper'
 import { dbPrefix, ILootbox, MazariniEventType, prefixList } from '../../interfaces/database/databaseInterface'
-import { IInteractionElement } from '../../interfaces/interactionInterface'
+import { IInteractionElement, IOnTimedEvent } from '../../interfaces/interactionInterface'
+import { ITrackedReward, RewardTracker, RewardType } from '../../helpers/rewardTracker'
 import { DailyJobs } from '../../Jobs/dailyJobs'
 import { WeeklyJobs } from '../../Jobs/weeklyJobs'
 import { MazariniBot } from '../../main'
@@ -43,24 +43,41 @@ const { ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js')
 // const { spawn } = require('node:child_process')
 const pm2 = require('pm2')
 
-interface IReward {
-    type: RewardType
-    chipsAmount?: number
-    quality?: string
-    series?: string
-    reason: string
-    hasClaimed: string[]
-}
-
-type RewardType = 'chest' | 'chips' | 'box' | 'dealornodeal' | 'pack'
-
 export class Admin extends AbstractCommands {
-    private pendingRewards: Map<string, IReward>
     private static readonly eventTriggerSelectId = 'ADMIN_EVENT_TRIGGER_SELECT'
 
     constructor(client: MazariniClient) {
         super(client)
-        this.pendingRewards = new Map<string, IReward>()
+    }
+
+    /** The rewards saved before the restart - their claim and Open loot buttons work again, and nobody can claim one twice. */
+    async onReady() {
+        const saved = await this.client.database.getTrackedRewards().catch(() => [])
+        RewardTracker.load(saved)
+    }
+
+    override async onSave() {
+        await this.saveTrackedRewards()
+        return true
+    }
+
+    private async saveTrackedRewards() {
+        await this.client.database.saveTrackedRewards(RewardTracker.all()).catch((e) => this.messageHelper.sendLogMessage(`Lagring av rewards feilet: ${e}`))
+    }
+
+    // eslint-disable-next-line require-await
+    async onTimedEvent(): Promise<IOnTimedEvent> {
+        // onSave doesn't run if the bot crashes, so the rewards are also saved every hour
+        return {
+            daily: [],
+            weekly: [],
+            hourly: [
+                () => {
+                    this.saveTrackedRewards()
+                    return true
+                },
+            ],
+        }
     }
 
     private async setSpecificValue(interaction: ChatInteraction): Promise<void> {
@@ -252,7 +269,7 @@ export class Admin extends AbstractCommands {
 
     private reward(interaction: ChatInteraction) {
         const rewardType = interaction.options.getSubcommand() as RewardType
-        const rewardId = randomUUID()
+        const rewardId = RewardTracker.newId()
         const reason = interaction.options.get('reason')?.value as string
         const chips = interaction.options.get('chips')?.value as number
         const quality = interaction.options.get('quality')?.value as string
@@ -260,17 +277,22 @@ export class Admin extends AbstractCommands {
         if (rewardType === 'chips' && !(chips > 0)) {
             return this.messageHelper.replyToInteraction(interaction, 'En chips-reward må være på minst 1 chip', { ephemeral: true })
         }
-        const pendingReward: IReward = {
+        const pendingReward: ITrackedReward = {
+            id: rewardId,
             type: rewardType,
             reason: reason,
             chipsAmount: chips,
             quality: quality,
             series: series,
-            hasClaimed: new Array<string>(),
+            createdAt: Date.now(),
         }
         const user = interaction.options.get('user')?.user
-        if (user) return this.rewardUser(interaction, pendingReward, user)
-        this.pendingRewards.set(rewardId, pendingReward)
+        if (user) {
+            // Paid out on the spot - only loot is tracked, until it's opened, so /recap loot can find its Open button again
+            if (RewardTracker.isLoot(rewardType)) RewardTracker.add({ ...pendingReward, userId: user.id, claims: { [user.id]: 'claimed' } })
+            return this.rewardUser(interaction, pendingReward, user)
+        }
+        RewardTracker.add(pendingReward)
         const reward = claimRewardBtn(rewardId, rewardType)
         const container = new SimpleContainer()
         const text = ComponentsHelper.createTextComponent()
@@ -283,19 +305,18 @@ export class Admin extends AbstractCommands {
     private claimReward(interaction: BtnInteraction) {
         const customId = interaction.customId.split(';')
         const userId = interaction.user.id
-        if (!this.pendingRewards.has(customId[1])) {
-            return this.messageHelper.replyToInteraction(interaction, 'Denne premien er ikke lenger gyldig.')
+        const pendingReward = RewardTracker.get(customId[1])
+        if (!pendingReward || pendingReward.userId) {
+            return this.messageHelper.replyToInteraction(interaction, 'Denne premien er ikke lenger gyldig.', { ephemeral: true })
         }
-        const pendingReward = this.pendingRewards.get(customId[1])
-        if (pendingReward.hasClaimed?.includes(userId)) {
+        if (pendingReward.claims?.[userId]) {
             return this.messageHelper.replyToInteraction(interaction, 'Du har allerede claimet denne premien', { ephemeral: true })
         }
-        pendingReward.hasClaimed.push(userId)
-        this.pendingRewards.set(customId[1], pendingReward)
+        RewardTracker.setClaim(pendingReward.id, userId, RewardTracker.isLoot(pendingReward.type) ? 'claimed' : 'done')
         this.rewardUser(interaction, pendingReward, interaction.user)
     }
 
-    private rewardUser(interaction: ChatInteraction | BtnInteraction, reward: IReward, user: User) {
+    private rewardUser(interaction: ChatInteraction | BtnInteraction, reward: ITrackedReward, user: User) {
         if (reward.type === 'chips') {
             this.rewardUserWithChips(interaction, reward, user)
         } else if (reward.type === 'dealornodeal') {
@@ -305,7 +326,7 @@ export class Admin extends AbstractCommands {
         }
     }
 
-    private async rewardUserWithChips(interaction: ChatInteraction | BtnInteraction, pendingReward: IReward, user: User) {
+    private async rewardUserWithChips(interaction: ChatInteraction | BtnInteraction, pendingReward: ITrackedReward, user: User) {
         const dbUser = await this.client.database.getUser(user.id)
         const awarded = this.client.bank.giveMoney(dbUser, pendingReward.chipsAmount)
         this.client.database.updateUser(dbUser)
@@ -319,9 +340,9 @@ export class Admin extends AbstractCommands {
         )
     }
 
-    private rewardUserWithLoot(interaction: ChatInteraction | BtnInteraction, pendingReward: IReward, user: User) {
+    private rewardUserWithLoot(interaction: ChatInteraction | BtnInteraction, pendingReward: ITrackedReward, user: User) {
         const type = pendingReward.type as LootType
-        const lootButton = LootboxCommands.getLootRewardButton(user.id, pendingReward.quality, type, undefined, pendingReward.series)
+        const lootButton = LootboxCommands.getLootRewardButton(user.id, pendingReward.quality, type, undefined, pendingReward.series, pendingReward.id)
         const text = `${MentionUtils.mentionUser(user.id)} har mottatt en reward på en ${SpecialChests.displayName(pendingReward.quality)} loot ${type} på grunn av *${
             pendingReward.reason
         }*`
@@ -361,7 +382,7 @@ export class Admin extends AbstractCommands {
     }
 
     /** Grants a Deal or No Deal token for the chosen tier - it's spent to start a game in the Activities app. */
-    private async rewardUserWithDealOrNoDeal(interaction: ChatInteraction | BtnInteraction, pendingReward: IReward, user: User) {
+    private async rewardUserWithDealOrNoDeal(interaction: ChatInteraction | BtnInteraction, pendingReward: ITrackedReward, user: User) {
         const dondQuality = Number(pendingReward.quality) as DonDQuality
         const tier = DealOrNoDeal.tokenTier(dondQuality)
         const dbUser = await this.client.database.getUser(user.id)
