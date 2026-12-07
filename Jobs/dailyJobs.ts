@@ -16,6 +16,18 @@ import { EmbedUtils } from '../utils/embedUtils'
 import { ChannelIds, MentionUtils, ThreadIds } from '../utils/mentionUtils'
 import { RandomUtils } from '../utils/randomUtils'
 import { UserUtils } from '../utils/userUtils'
+/** What closing one More or Less category produced, for the shared 05:00 message. */
+interface MolCategorySummary {
+    slot: MolSlot
+    /** Yesterday's winners (or why there were none) */
+    description: string
+    /** Each player's best of first/second attempt yesterday, by user id */
+    scores: Record<string, number>
+    todayTitle: string
+    chosenById?: string
+    banVote: IMoreOrLessBanVote | null
+}
+
 export class DailyJobs {
     private messageHelper: MessageHelper
     private client: MazariniClient
@@ -368,13 +380,16 @@ export class DailyJobs {
         const storage = await this.client.database.getStorage()
         let blacklist = storage.moreOrLess.blacklist ?? []
         const updates: Record<string, unknown> = {}
+        const summaries: MolCategorySummary[] = []
         for (const slot of MoreOrLess.slots()) {
             const result = await this.closeMoreOrLessCategory(users, storage, slot, blacklist)
             blacklist = result.blacklist
             Object.assign(updates, result.updates)
+            summaries.push(result.summary)
         }
         updates['/other/moreOrLess/blacklist'] = blacklist
         await this.client.database.updateData(updates)
+        this.sendMoreOrLessSummary(summaries)
 
         // Clear any in-progress session left over from a round nobody finished before the day rolled
         // over - otherwise the next guess would be resolved against yesterday's category data.
@@ -395,12 +410,9 @@ export class DailyJobs {
         storage: MazariniStorage,
         slot: MolSlot,
         currentBlacklist: string[]
-    ): Promise<{ blacklist: string[]; updates: Record<string, unknown> }> {
-        const threadId = ThreadIds.MORE_OR_LESS
+    ): Promise<{ blacklist: string[]; updates: Record<string, unknown>; summary: MolCategorySummary }> {
         const statsKey = MoreOrLess.statsKey(slot)
         const state = MoreOrLess.slotState(storage, slot)
-        const twoCategories = GameValues.moreOrLess.twoMOLCategories
-        const embedTitle = `More or Less${MoreOrLess.slotSuffix(slot)}`
         const usersWithStats = users.filter((user) => !user.userSettings?.excludeFromMoL).filter((user) => user.dailyGameStats?.[statsKey]?.attempted)
         const attempted = (usersWithStats?.length ?? 0) > 0
 
@@ -440,44 +452,23 @@ export class DailyJobs {
         const oldPrevious = state.previous ?? []
         const previous = game ? (oldPrevious.includes(game.slug) ? [] : [...oldPrevious]) : oldPrevious
         if (game) previous.push(game.slug)
-        if (blacklistedTitles.length > 0) {
-            this.messageHelper.sendMessage(threadId, {
-                text: `Alle stemmer gikk til å blackliste kategorien${
-                    blacklistedTitles.length > 1 ? 'e' : ''
-                } ${blacklistedTitles.join(', ')}, som nå er fjernet for godt.`,
-            })
-        }
-
         const yesterdayTitle = state.current?.title ?? 'ukjent'
-        let description = `Ingen forsøk ble gjort på gårsdagens tema *${yesterdayTitle}*`
-        if (attempted) {
-            const sortedUsers = usersWithStats.sort((a, b) => {
-                const aBest = Math.max(a.dailyGameStats[statsKey].firstAttempt ?? 0, a.dailyGameStats[statsKey].secondAttempt ?? 0)
-                const bBest = Math.max(b.dailyGameStats[statsKey].firstAttempt ?? 0, b.dailyGameStats[statsKey].secondAttempt ?? 0)
-                return bBest - aBest
-            })
-
-            const results = sortedUsers
-                .map(
-                    (user) =>
-                        // Someone who played once has no second attempt - and Math.max with a missing value is NaN.
-                        `${UserUtils.findUserById(user.id, this.client)}: ${Math.max(
-                            user.dailyGameStats[statsKey].firstAttempt ?? 0,
-                            user.dailyGameStats[statsKey].secondAttempt ?? 0
-                        )}`
-                )
-                .join('\n')
-
-            if (usersWithStats.length < 2) {
-                description = `Bare ${usersWithStats.length} spiller spilte gårsdagens *${yesterdayTitle}*, ingen premie deles ut.\nResultater:\n${results}`
-            } else {
-                const firstAttemptWinners = chestWinners.join(' og ')
-                description =
-                    `Gratulerer til gårsdagens vinner${chestWinners.length > 1 ? 'e' : ''} for beste første forsøk på *${yesterdayTitle}*, ${firstAttemptWinners}, som vinner ${
-                        GameValues.moreOrLess.rewards.bestAttempt
-                    } chips og ${GameValues.moreOrLess.rewards.bestAttemptShards} shards!` + `\nResultater:\n${results}`
-            }
+        let description = `Ingen forsøk ble gjort på gårsdagens tema *${yesterdayTitle}*.`
+        if (usersWithStats.length === 1) {
+            description = `Bare 1 spiller spilte gårsdagens *${yesterdayTitle}*, ingen premie deles ut.`
+        } else if (usersWithStats.length > 1) {
+            description = `Gratulerer til gårsdagens vinner${chestWinners.length > 1 ? 'e' : ''} for beste første forsøk på *${yesterdayTitle}*, ${chestWinners.join(
+                ' og '
+            )}, som vinner ${GameValues.moreOrLess.rewards.bestAttempt} chips og ${GameValues.moreOrLess.rewards.bestAttemptShards} shards!`
         }
+        if (blacklistedTitles.length > 0) {
+            description += `\nAlle stemmer gikk til å blackliste kategorien${blacklistedTitles.length > 1 ? 'e' : ''} ${blacklistedTitles.join(', ')}, som nå er fjernet for godt.`
+        }
+        const scores: Record<string, number> = {}
+        usersWithStats.forEach((user) => {
+            // Someone who played once has no second attempt - and Math.max with a missing value is NaN.
+            scores[user.id] = Math.max(user.dailyGameStats[statsKey].firstAttempt ?? 0, user.dailyGameStats[statsKey].secondAttempt ?? 0)
+        })
 
         // Snapshotted here since usersWithStats' `attempted` flag gets reset below, once the new day's category takes over
         // A category someone picked with a "Velg MOL" token can't be voted away the day after - that would waste the token
@@ -488,13 +479,7 @@ export class DailyJobs {
                 : null
 
         const chosenBy = state.forcedNext ? state.forcedNextBy : undefined
-        const todayLabel = twoCategories ? `Dagens ${MoreOrLess.slotLabel(slot).toLowerCase()}` : 'Dagens tema'
-        const embed = EmbedUtils.createSimpleEmbed(
-            embedTitle,
-            description +
-                `\n\n${todayLabel} er **${game?.title ?? 'ukjent'}**${chosenBy ? ` (valgt av ${MentionUtils.mentionUser(chosenBy.id)} med Velg MOL)` : ''}`
-        )
-        this.messageHelper.sendMessage(threadId, { embed: embed, ...(banVote ? { components: [MoreOrLess.buildBanVoteButtonRow(banVote)] } : {}) })
+        const summary: MolCategorySummary = { slot, description, scores, todayTitle: game?.title ?? 'ukjent', chosenById: chosenBy?.id, banVote }
 
         const updates: Record<string, unknown> = MoreOrLess.slotUpdates(slot, {
             current: game,
@@ -514,7 +499,44 @@ export class DailyJobs {
             })
         }
 
-        return { blacklist, updates }
+        return { blacklist, updates, summary }
+    }
+
+    /** The 05:00 message: yesterday's winners and today's category for every category, a score grid - player | short category | long
+     * category, a column per field so the rows line up - and every category's ban button together at the bottom. */
+    private sendMoreOrLessSummary(summaries: MolCategorySummary[]) {
+        const twoCategories = summaries.length > 1
+        const label = (slot: MolSlot) => MoreOrLess.slotLabel(slot)
+        const description = summaries
+            .map((s) => (twoCategories ? `**${label(s.slot)}**\n${s.description}` : s.description))
+            .join('\n\n')
+        const embed = EmbedUtils.createSimpleEmbed('More or Less', description)
+
+        const playerIds = [...new Set(summaries.flatMap((s) => Object.keys(s.scores)))]
+        const total = (id: string) => summaries.reduce((sum, s) => sum + (s.scores[id] ?? 0), 0)
+        playerIds.sort((a, b) => total(b) - total(a))
+        if (playerIds.length > 0) {
+            const name = (id: string) => UserUtils.findUserById(id, this.client)?.username ?? 'Ukjent'
+            embed.addFields(
+                { name: 'Spiller', value: playerIds.map(name).join('\n'), inline: true },
+                ...summaries.map((s) => ({
+                    name: twoCategories ? MoreOrLess.slotShortName(s.slot) : 'Resultat',
+                    value: playerIds.map((id) => (s.scores[id] !== undefined ? `${s.scores[id]}` : '–')).join('\n'),
+                    inline: true,
+                }))
+            )
+        }
+
+        const today = summaries.map(
+            (s) =>
+                `${twoCategories ? `${MoreOrLess.slotShortName(s.slot)}: ` : ''}**${s.todayTitle}**${
+                    s.chosenById ? ` (valgt av ${MentionUtils.mentionUser(s.chosenById)} med Velg MOL)` : ''
+                }`
+        )
+        embed.addFields({ name: twoCategories ? 'Dagens kategorier' : 'Dagens tema', value: today.join('\n') })
+
+        const banVotes = summaries.map((s) => s.banVote).filter((b): b is IMoreOrLessBanVote => !!b)
+        this.messageHelper.sendMessage(ThreadIds.MORE_OR_LESS, { embed, ...(banVotes.length > 0 ? { components: [MoreOrLess.buildBanVoteButtonRow(banVotes)] } : {}) })
     }
 
     public async runSpecificJobs(jobKeys: string[]): Promise<void> {

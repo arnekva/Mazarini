@@ -64,6 +64,8 @@ interface IInteractionOptions {
 interface IMessageContent {
     text?: string
     embed?: EmbedBuilder
+    /** Several embeds in one message (max 10) - sent after `embed`, if both are given */
+    embeds?: EmbedBuilder[]
     files?: MessageFiles
     components?: MessageCompontent
 }
@@ -101,7 +103,7 @@ export class MessageHelper {
      */
     async replyToInteraction(
         interaction: ChatInteraction | ModalInteraction | MenuSelectInteraction | BtnInteraction | RepliableInteraction<CacheType>,
-        messageContent: string | EmbedBuilder,
+        messageContent: string | EmbedBuilder | EmbedBuilder[],
         options?: IInteractionOptions,
         components?: MessageCompontent,
         files?: MessageFiles
@@ -112,9 +114,10 @@ export class MessageHelper {
             }
             let msg: Message<boolean> | undefined
             if (options?.ephemeral && !options?.dontSendDMOnError) {
-                this.sendDM(interaction.user, messageContent)
+                this.sendDM(interaction.user, Array.isArray(messageContent) ? messageContent[0] : messageContent)
             } else {
-                if (typeof messageContent === 'object') msg = await this.sendMessage(interaction?.channelId, { embed: messageContent })
+                if (Array.isArray(messageContent)) msg = await this.sendMessage(interaction?.channelId, { embeds: messageContent })
+                else if (typeof messageContent === 'object') msg = await this.sendMessage(interaction?.channelId, { embed: messageContent })
                 else msg = await this.sendMessage(interaction?.channelId, { text: `${messageContent} ${MentionUtils.mentionUser(interaction.user.id)} ` })
             }
 
@@ -155,7 +158,9 @@ export class MessageHelper {
             }
             payload.files = files
             let reply: InteractionResponse<boolean> | Message<boolean> | undefined = undefined
-            if (typeof messageContent === 'object') {
+            if (Array.isArray(messageContent)) {
+                payload.embeds = messageContent
+            } else if (typeof messageContent === 'object') {
                 if (messageContent.data?.fields?.length > 25) {
                     console.warn('En embed med mer enn 25 fields ble forsøkt sendt.')
                     this.sendLogMessage(`En embed med mer enn 25 fields ble forsøkt sendt. Melding ble sendt uten en embed`)
@@ -269,7 +274,7 @@ export class MessageHelper {
                     }
                 }
                 messageOptions.content = content.text
-                if (content.embed) messageOptions.embeds = [content.embed]
+                if (content.embed || content.embeds) messageOptions.embeds = [...(content.embed ? [content.embed] : []), ...(content.embeds ?? [])]
                 if (content.components) {
                     const comp = content.components[0]
                     if (comp instanceof ActionRowBuilder && comp.components.length > 5) {
