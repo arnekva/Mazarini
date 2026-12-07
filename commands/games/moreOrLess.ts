@@ -1,4 +1,16 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, InteractionResponse, Message, SectionBuilder, TextDisplayBuilder, ThumbnailBuilder } from 'discord.js'
+import {
+    ActionRowBuilder,
+    APIEmbedField,
+    ButtonBuilder,
+    ButtonStyle,
+    EmbedBuilder,
+    InteractionResponse,
+    Message,
+    MessageFlags,
+    SectionBuilder,
+    TextDisplayBuilder,
+    ThumbnailBuilder,
+} from 'discord.js'
 import { AbstractCommands } from '../../Abstracts/AbstractCommand'
 import { MazariniClient } from '../../client/MazariniClient'
 import { GameValues } from '../../general/values'
@@ -6,7 +18,16 @@ import { GameValues } from '../../general/values'
 import { randomUUID } from 'crypto'
 import { BtnInteraction, ChatInteraction } from '../../Abstracts/MazariniInteraction'
 import { SimpleContainer } from '../../Abstracts/SimpleContainer'
-import { IMoreOrLess, IMoreOrLessBanVote, IMoreOrLessSlotState, IMoreOrLessVote, MazariniStorage, MolSlot } from '../../interfaces/database/databaseInterface'
+import {
+    IMoreOrLess,
+    IMoreOrLessBanVote,
+    IMoreOrLessSlotState,
+    IMoreOrLessStats,
+    IMoreOrLessVote,
+    MazariniStorage,
+    MazariniUser,
+    MolSlot,
+} from '../../interfaces/database/databaseInterface'
 
 type IMoreOrLessLock = NonNullable<MazariniStorage['moreOrLess']['forcedNextBy']>
 import { IInteractionElement, IOnTimedEvent } from '../../interfaces/interactionInterface'
@@ -47,8 +68,8 @@ export class MoreOrLess extends AbstractCommands {
     private userGames: Map<string, IMoreOrLessUserGame>
     /** Whether the values of the category last fetched are calendar years - see fetchGameData and formatValue. */
     private valuesAreYears = false
-    /** The "morgendagens kategori" vote messages posted by this process, one per category - kept so their buttons can be disabled when someone locks the category with a "Velg MOL" token. */
-    private voteMessages: Partial<Record<MolSlot, Message>> = {}
+    /** The 18:00 results message posted by this process, with every category's vote - kept so a category's buttons can be disabled when someone locks it with a "Velg MOL" token. */
+    private voteMessage?: Message
     /** Category checks (validateGame) already done - the API's answer for a slug, kept for a few hours so picking a long category doesn't refetch every dataset each time. */
     private static validatedCache = new Map<string, { at: number; result?: Pick<IMoreOrLess, 'strings' | 'totalEntries'> }>()
     private static readonly validatedCacheMs = 6 * 60 * 60 * 1000
@@ -138,7 +159,7 @@ export class MoreOrLess extends AbstractCommands {
         })
         // The Activities app locks tomorrow's category behind the bot's back (a "Velg MOL" token) - disable the vote buttons as soon as it does
         for (const slot of MoreOrLess.slots()) {
-            this.database.subscribeToMolLock((lockedBy) => this.refreshVoteMessage(lockedBy, slot), slot === 'long')
+            this.database.subscribeToMolLock((lockedBy) => this.refreshVoteMessage(lockedBy), slot === 'long')
         }
     }
 
@@ -479,80 +500,102 @@ export class MoreOrLess extends AbstractCommands {
         }
     }
 
-    /** The results so far for one category (the short one, or the only one). `slot` decides which category's players and title are shown. */
-    private async buildResultsContainer(resolveUsername: (userId: string) => string, includeEntryCounter = true, slot: MolSlot = 'short'): Promise<SimpleContainer> {
-        // this.game is only refreshed when someone actually plays a round (see startNewRound) - if
-        // the daily category has rolled over but nobody's played it yet by the time results are
-        // posted, it'd still be pointing at an older category. Re-sync against storage first.
-        const storage = await this.database.getStorage()
-        const current = MoreOrLess.slotState(storage, slot).current
-        if (slot === 'short' && current && current.slug !== this.game?.slug) this.game = current
-        const game = slot === 'short' ? this.game : current
-        const statsKey = MoreOrLess.statsKey(slot)
+    /** "Kort"/"Lang" - the slot's name where space is tight (column headers, button labels). */
+    static slotShortName(slot: MolSlot): string {
+        return slot === 'long' ? 'Lang' : 'Kort'
+    }
 
-        const container = new SimpleContainer()
-        const imageUrl = game?.image ? `https://api.moreorless.io/img/${game.image}_512.jpg` : undefined
-        const isImageReal = imageUrl && (await FetchUtils.checkImageUrl(imageUrl))
-        container.addComponent(
-            this.buildTextWithThumbnail(`# Dagens more or less resultater${MoreOrLess.slotSuffix(slot)}\n${game?.title ?? 'Ingen kategori'}`, isImageReal ? imageUrl : undefined),
-            'header'
-        )
-        container.addSeparator()
+    /** Discord's limit for a button label is 80 characters - a long category title would make the send fail. The title is shortened,
+     * so the count after it is always shown. */
+    private static buttonTitle(title: string, max = 50): string {
+        return title.length > max ? `${title.slice(0, max - 3)}...` : title
+    }
 
-        const users = (await this.database.getAllUsers()).filter((user) => user.dailyGameStats?.[statsKey]?.attempted)
+    /** The category of each of the day's slots. Keeps this.game in step with the short one: it's only refreshed when someone plays a round
+     * (see startNewRound), so if the day has rolled over and nobody has played yet, it'd still point at an older category. */
+    private async currentGames(storage: MazariniStorage): Promise<Partial<Record<MolSlot, IMoreOrLess>>> {
+        const games: Partial<Record<MolSlot, IMoreOrLess>> = {}
+        for (const slot of MoreOrLess.slots()) {
+            const current = MoreOrLess.slotState(storage, slot).current
+            if (slot === 'short' && current && current.slug !== this.game?.slug) this.game = current
+            games[slot] = slot === 'short' ? this.game : current
+        }
+        return games
+    }
 
+    /** The day's results for every category, in one grid: a row per player - name | short category | long category. Inline fields go
+     * three to a row, and Discord makes each row as tall as its tallest cell, so the columns line up however many lines a cell has.
+     * An embed holds 25 fields, so 8 players per embed - more players spill over into more embeds in the same message. */
+    private async buildResultsEmbeds(storage: MazariniStorage, resolveUsername: (userId: string) => string, includeEntryCounter = true): Promise<EmbedBuilder[]> {
+        const slots = MoreOrLess.slots()
+        const twoCategories = slots.length > 1
+        const games = await this.currentGames(storage)
         const shouldReveal = DateUtils.isTimeOfDayAfter(18) || DateUtils.isTimeOfDayBefore(5)
 
-        const sortedUsers = shouldReveal
-            ? users.sort((a, b) => {
-                  const aBest = Math.max(a.dailyGameStats[statsKey].firstAttempt ?? 0, a.dailyGameStats[statsKey].secondAttempt ?? 0)
-                  const bBest = Math.max(b.dailyGameStats[statsKey].firstAttempt ?? 0, b.dailyGameStats[statsKey].secondAttempt ?? 0)
-                  return bBest - aBest
-              })
-            : users
-        if (sortedUsers.length === 0) container.addComponent(new TextDisplayBuilder().setContent('Ingen har spilt denne ennå.'), 'no-users')
-        for (const user of sortedUsers) {
-            const stats = user.dailyGameStats[statsKey]
-            const name = resolveUsername(user.id)
+        const best = (stats?: IMoreOrLessStats) => Math.max(stats?.firstAttempt ?? 0, stats?.secondAttempt ?? 0)
+        const users = (await this.database.getAllUsers()).filter((user) => slots.some((slot) => user.dailyGameStats?.[MoreOrLess.statsKey(slot)]?.attempted))
+        if (shouldReveal) {
+            const total = (user: MazariniUser) => slots.reduce((sum, slot) => sum + best(user.dailyGameStats?.[MoreOrLess.statsKey(slot)]), 0)
+            users.sort((a, b) => total(b) - total(a))
+        }
+
+        const cell = (stats: IMoreOrLessStats | undefined, game: IMoreOrLess | undefined) => {
+            if (!stats?.attempted) return '-# Ikke spilt'
+            const first = stats.firstAttempt
+            const second = stats.secondAttempt ?? undefined
+            const boldFirst = (first ?? 0) > (second ?? 0)
+            const show = (value: number | undefined, bold: boolean) => (value === undefined ? 'Ikke spilt' : bold ? `**${value}**` : `${value}`)
             const numAttempts = stats.numAttempts ?? 0
             const showEntryCounter = includeEntryCounter && numAttempts >= 2 && !!game?.totalEntries
-            const bestAttemptValue = `${stats.bestAttempt}${showEntryCounter ? `/${game.totalEntries}` : ''} riktige`
-            const firstAttemptValue = stats.firstAttempt ?? 0
-            const secondAttemptValue = stats.secondAttempt ?? 0
-            const shouldBoldFirst = firstAttemptValue > secondAttemptValue && firstAttemptValue >= 0
-            const shouldBoldSecond = !shouldBoldFirst && secondAttemptValue >= 0
-            const firstAttempt = `${shouldBoldFirst ? '**' : ''}${stats.firstAttempt !== undefined ? stats.firstAttempt + ' riktige' : 'Ikke spilt'}${
-                shouldBoldFirst ? '**' : ''
-            }`
-            const secondAttempt = `${shouldBoldSecond ? '**' : ''}${stats.secondAttempt !== undefined ? stats.secondAttempt + ' riktige' : 'Ikke spilt'}${
-                shouldBoldSecond ? '**' : ''
-            }`
-            const result =
-                `**${name}**` +
-                `\nFørste forsøk: ${shouldReveal ? firstAttempt : 'Skjult'} ` +
-                `\nAndre forsøk: ${shouldReveal ? secondAttempt : 'Skjult'}` +
-                `\nBeste forsøk: ${bestAttemptValue}` +
-                `\nAntall forsøk: ${shouldReveal ? numAttempts : 'Skjult'}`
-            container.addComponent(new TextDisplayBuilder().setContent(result), `user-${user.id}`)
+            return (
+                `Første: ${shouldReveal ? show(first, boldFirst) : 'Skjult'}` +
+                `\nAndre: ${shouldReveal ? show(second, !boldFirst) : 'Skjult'}` +
+                `\nBeste: ${stats.bestAttempt ?? 0}${showEntryCounter ? `/${game.totalEntries}` : ''}` +
+                `\nForsøk: ${shouldReveal ? numAttempts : 'Skjult'}`
+            )
         }
-        return container
+
+        const zws = '\u200b'
+        const rows: APIEmbedField[][] = users.map((user, i) => [
+            { name: resolveUsername(user.id), value: zws, inline: true },
+            ...slots.map((slot) => ({
+                name: i === 0 && twoCategories ? MoreOrLess.slotShortName(slot) : zws,
+                value: cell(user.dailyGameStats?.[MoreOrLess.statsKey(slot)], games[slot]),
+                inline: true,
+            })),
+            // Pads a single category's row to three, or the next player would slide up into the empty third column
+            ...(twoCategories ? [] : [{ name: zws, value: zws, inline: true }]),
+        ])
+
+        const categories = slots.map((slot) => `${twoCategories ? `**${MoreOrLess.slotLabel(slot)}:** ` : ''}${games[slot]?.title ?? 'Ingen kategori'}`)
+        const first = new EmbedBuilder()
+            .setTitle('Dagens More or Less-resultater')
+            .setDescription(categories.join('\n') + (users.length === 0 ? '\n\nIngen har spilt ennå.' : ''))
+        if (!twoCategories && games.short?.image) {
+            const imageUrl = `https://api.moreorless.io/img/${games.short.image}_512.jpg`
+            if (await FetchUtils.checkImageUrl(imageUrl)) first.setThumbnail(imageUrl)
+        }
+
+        const playersPerEmbed = 8
+        const embeds = [first]
+        for (let i = 0; i < rows.length; i += playersPerEmbed) {
+            const embed = i === 0 ? first : new EmbedBuilder()
+            embed.addFields(rows.slice(i, i + playersPerEmbed).flat())
+            if (i > 0) embeds.push(embed)
+        }
+        // A message holds 10 embeds, and the vote header needs one of them
+        return embeds.slice(0, 9)
     }
 
     private async revealResults(interaction: ChatInteraction) {
-        const containers: SimpleContainer[] = []
-        for (const slot of MoreOrLess.slots()) {
-            containers.push(await this.buildResultsContainer((userId) => UserUtils.findMemberByUserID(userId, interaction).user.username, false, slot))
-        }
-        this.messageHelper.replyToInteraction(
-            interaction,
-            '',
-            {},
-            containers.map((c) => c.container)
-        )
+        const storage = await this.database.getStorage()
+        const embeds = await this.buildResultsEmbeds(storage, (userId) => UserUtils.findMemberByUserID(userId, interaction).user.username, false)
+        this.messageHelper.replyToInteraction(interaction, embeds)
     }
 
     private resolveUsername = (userId: string) => UserUtils.findUserById(userId, this.client)?.username ?? 'Ukjent'
 
+    /** Two rows per category: the vote buttons, then the blacklist buttons. Both categories' rows together stay within a message's 5 rows. */
     private buildVoteButtonRows(vote: IMoreOrLessVote, slot: MolSlot, locked = false): ActionRowBuilder<ButtonBuilder>[] {
         const counts: { [key: string]: number } = {}
         Object.values(vote.votes ?? {}).forEach((choice) => {
@@ -567,39 +610,68 @@ export class MoreOrLess extends AbstractCommands {
             })
         })
 
-        return vote.candidates.map((candidate, i) => {
+        const prefix = GameValues.moreOrLess.twoMOLCategories ? `${MoreOrLess.slotShortName(slot)}: ` : ''
+        const voteRow = new ActionRowBuilder<ButtonBuilder>()
+        const blacklistRow = new ActionRowBuilder<ButtonBuilder>()
+        vote.candidates.forEach((candidate, i) => {
             // the 3rd candidate is kept as a surprise pick, so its name is hidden - and since no one knows what it is, it can't be voted to be blacklisted either
             const isMystery = i === 2
-            const voteBtn = new ButtonBuilder({
-                custom_id: `MORE_OR_LESS_VOTE;${candidate.slug}${MoreOrLess.slotTag(slot)}`,
-                style: ButtonStyle.Primary,
-                label: `${isMystery ? 'Mysteriekategori' : candidate.title} (${counts[candidate.slug] ?? 0})`,
-                disabled: locked,
-                type: 2,
-            })
-            if (isMystery) return new ActionRowBuilder<ButtonBuilder>().addComponents(voteBtn)
-            return new ActionRowBuilder<ButtonBuilder>().addComponents(
-                voteBtn,
+            voteRow.addComponents(
+                new ButtonBuilder({
+                    custom_id: `MORE_OR_LESS_VOTE;${candidate.slug}${MoreOrLess.slotTag(slot)}`,
+                    style: ButtonStyle.Primary,
+                    label: `${prefix}${isMystery ? 'Mysteriekategori' : MoreOrLess.buttonTitle(candidate.title)} (${counts[candidate.slug] ?? 0})`,
+                    disabled: locked,
+                    type: 2,
+                })
+            )
+            if (isMystery) return
+            blacklistRow.addComponents(
                 new ButtonBuilder({
                     custom_id: `MORE_OR_LESS_BLACKLIST;${candidate.slug}${MoreOrLess.slotTag(slot)}`,
                     style: ButtonStyle.Danger,
-                    label: `Blacklist (${blacklistCounts[candidate.slug] ?? 0}/${totalVoters})`,
+                    label: `Blacklist ${MoreOrLess.buttonTitle(candidate.title)} (${blacklistCounts[candidate.slug] ?? 0}/${totalVoters})`,
                     disabled: locked,
                     type: 2,
                 })
             )
         })
+        return blacklistRow.components.length > 0 ? [voteRow, blacklistRow] : [voteRow]
     }
 
-    /** `lockedBy` = someone has picked tomorrow's category with a "Velg MOL" token: the vote is over, so the buttons are disabled. */
-    private addVoteComponents(container: SimpleContainer, vote: IMoreOrLessVote, slot: MolSlot, lockedBy?: IMoreOrLessLock | null) {
-        const label = GameValues.moreOrLess.twoMOLCategories ? `Morgendagens ${MoreOrLess.slotLabel(slot).toLowerCase()}` : 'Morgendagens kategori'
-        container.addSeparator()
-        container.addComponent(new TextDisplayBuilder().setContent(`**${label}:**`), 'vote-header')
-        if (lockedBy) {
-            container.addComponent(new TextDisplayBuilder().setContent(`${label} har blitt bestemt av ${MentionUtils.mentionUser(lockedBy.id)}.`), 'vote-locked')
+    /** The whole 18:00 message: the results grid, then a "## Morgendagens kategori" header with every category's vote buttons below it.
+     * Votes and locks are read from storage; pass `votes` to use a vote that was just changed. A lock ("Velg MOL" token) disables that category's buttons. */
+    private async buildResultsMessage(votes: Partial<Record<MolSlot, IMoreOrLessVote>> = {}): Promise<{ embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }> {
+        const storage = await this.database.getStorage()
+        const embeds = await this.buildResultsEmbeds(storage, this.resolveUsername)
+        const twoCategories = GameValues.moreOrLess.twoMOLCategories
+        const components: ActionRowBuilder<ButtonBuilder>[] = []
+        const lines: string[] = []
+        for (const slot of MoreOrLess.slots()) {
+            const state = MoreOrLess.slotState(storage, slot)
+            const vote = votes[slot] ?? state.vote
+            if (!vote?.candidates?.length) continue
+            const lockedBy = state.forcedNextBy ?? null
+            const label = twoCategories ? `Morgendagens ${MoreOrLess.slotLabel(slot).toLowerCase()}` : 'Morgendagens kategori'
+            if (lockedBy) lines.push(`${label} har blitt bestemt av ${MentionUtils.mentionUser(lockedBy.id)}.`)
+            components.push(...this.buildVoteButtonRows(vote, slot, !!lockedBy))
         }
-        this.buildVoteButtonRows(vote, slot, !!lockedBy).forEach((row, i) => container.addComponent(row, `vote-buttons-${i}`))
+        if (components.length > 0) {
+            const header = twoCategories ? 'Morgendagens kategorier' : 'Morgendagens kategori'
+            embeds.push(new EmbedBuilder().setDescription([`## ${header}`, ...lines].join('\n')))
+        }
+        return { embeds, components }
+    }
+
+    /** Messages posted before the results became an embed are Components V2 messages, which can't be edited into one with embeds. */
+    private static canEditResults(message: Message): boolean {
+        return !message.flags.has(MessageFlags.IsComponentsV2)
+    }
+
+    private async editResultsMessage(message: Message | undefined, votes: Partial<Record<MolSlot, IMoreOrLessVote>> = {}) {
+        if (!message || !MoreOrLess.canEditResults(message)) return
+        const { embeds, components } = await this.buildResultsMessage(votes)
+        await message.edit({ embeds, components }).catch(() => undefined)
     }
 
     /** Who has locked tomorrow's category with a "Velg MOL" token, if anyone - read fresh, since the Activities app sets it behind the bot's back. */
@@ -608,69 +680,60 @@ export class MoreOrLess extends AbstractCommands {
         return lock ?? null
     }
 
-    /** Rebuilds the posted vote message (if this process posted it) so its buttons are disabled the moment a token is used. */
-    private async refreshVoteMessage(lockedBy: IMoreOrLessLock | null, slot: MolSlot) {
-        const message = this.voteMessages[slot]
-        if (!message || !lockedBy) return
-        const vote = MoreOrLess.slotState(await this.client.database.getStorage(), slot).vote
-        if (!vote) return
-        const container = await this.buildResultsContainer(this.resolveUsername, true, slot)
-        this.addVoteComponents(container, vote, slot, lockedBy)
-        await message.edit({ components: [container.container] }).catch(() => undefined)
+    /** Rebuilds the posted results message (if this process posted it) so a category's buttons are disabled the moment a token is used. */
+    private async refreshVoteMessage(lockedBy: IMoreOrLessLock | null) {
+        if (!lockedBy) return
+        await this.editResultsMessage(this.voteMessage)
     }
 
-    /** Builds the ban-vote button shown on the 05:00 "gårsdagens kategori" results message. Only the users who played that category may vote with it. */
-    static buildBanVoteButtonRow(banVote: IMoreOrLessBanVote): ActionRowBuilder<ButtonBuilder> {
+    /** The ban-vote buttons on the 05:00 "gårsdagens kategori" message - one per category that can be banned. Only the users who played a category may vote to ban it. */
+    static buildBanVoteButtonRow(banVotes: IMoreOrLessBanVote[]): ActionRowBuilder<ButtonBuilder> {
+        const twoCategories = GameValues.moreOrLess.twoMOLCategories
         return new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder({
-                custom_id: `MORE_OR_LESS_BAN_CATEGORY${MoreOrLess.slotTag(banVote.slot ?? 'short')}`,
-                style: ButtonStyle.Danger,
-                label: banVote.banned
-                    ? 'Kategorien er bannet!'
-                    : `Ban gårsdagens kategori (${banVote.votes.length}/${banVote.eligibleVoters.length})`,
-                disabled: !!banVote.banned,
-                type: 2,
-            })
+            banVotes.map(
+                (banVote) =>
+                    new ButtonBuilder({
+                        custom_id: `MORE_OR_LESS_BAN_CATEGORY${MoreOrLess.slotTag(banVote.slot ?? 'short')}`,
+                        style: ButtonStyle.Danger,
+                        label: banVote.banned
+                            ? `${twoCategories ? MoreOrLess.buttonTitle(banVote.title) : 'Kategorien'} er bannet!`
+                            : `Ban ${twoCategories ? MoreOrLess.buttonTitle(banVote.title) : 'gårsdagens kategori'} (${banVote.votes.length}/${banVote.eligibleVoters.length})`,
+                        disabled: !!banVote.banned,
+                        type: 2,
+                    })
+            )
         )
     }
 
     /** Automatically posts the daily More or Less results to the dedicated thread at 18:00, along with a vote for tomorrow's category -
-     * one message for each category, each with its own vote. */
+     * every category in the one message, each with its own vote. */
     public async sendScheduledResults(): Promise<void> {
         if (!this.game) return
-        for (const slot of MoreOrLess.slots()) {
-            await this.sendScheduledResultsFor(slot).catch((e) => this.messageHelper.sendLogMessage(`MOL-resultater (${MoreOrLess.slotLabel(slot)}) feilet: ${e}`))
-        }
-    }
-
-    private async sendScheduledResultsFor(slot: MolSlot): Promise<void> {
-        const container = await this.buildResultsContainer(this.resolveUsername, true, slot)
-
         const storage = await this.client.database.getStorage()
-        const state = MoreOrLess.slotState(storage, slot)
         const blacklist = this.getBlacklist(storage)
-        const candidates = await MoreOrLess.pickValidGames(3, state.previous ?? [], blacklist, slot)
-
-        // A category may already have been picked with a "Velg MOL" token earlier in the day - then the vote is over before it starts
-        const lockedBy = state.forcedNextBy ?? null
-        let vote: IMoreOrLessVote | undefined
-        if (candidates.length > 0) {
-            vote = { candidates, votes: {} }
-            this.addVoteComponents(container, vote, slot, lockedBy)
+        const votes: Partial<Record<MolSlot, IMoreOrLessVote>> = {}
+        const updates: Record<string, unknown> = {}
+        for (const slot of MoreOrLess.slots()) {
+            try {
+                const candidates = await MoreOrLess.pickValidGames(3, MoreOrLess.slotState(storage, slot).previous ?? [], blacklist, slot)
+                if (candidates.length > 0) votes[slot] = { candidates, votes: {} }
+            } catch (e) {
+                this.messageHelper.sendLogMessage(`MOL-avstemning (${MoreOrLess.slotLabel(slot)}) feilet: ${e}`)
+            }
+            Object.assign(updates, MoreOrLess.slotUpdates(slot, { vote: votes[slot] ?? null }))
         }
-        await this.client.database.updateData(MoreOrLess.slotUpdates(slot, { vote: vote ?? null }))
+        await this.client.database.updateData(updates)
 
-        this.voteMessages[slot] = await this.messageHelper.sendMessage(ThreadIds.MORE_OR_LESS, { components: [container.container] }, { isComponentOnly: true })
+        const { embeds, components } = await this.buildResultsMessage(votes)
+        this.voteMessage = await this.messageHelper.sendMessage(ThreadIds.MORE_OR_LESS, { embeds, components })
     }
 
     /** Tells a user who clicked a vote button on a message that's gone stale (the category got locked after it was posted), and fixes the message. */
-    private async rejectVoteIfLocked(interaction: BtnInteraction, vote: IMoreOrLessVote, slot: MolSlot): Promise<boolean> {
+    private async rejectVoteIfLocked(interaction: BtnInteraction, slot: MolSlot): Promise<boolean> {
         const lockedBy = await this.getMolLock(slot)
         if (!lockedBy) return false
         this.messageHelper.replyToInteraction(interaction, `Morgendagens kategori har blitt bestemt av ${MentionUtils.mentionUser(lockedBy.id)}.`, { ephemeral: true })
-        const container = await this.buildResultsContainer(this.resolveUsername, true, slot)
-        this.addVoteComponents(container, vote, slot, lockedBy)
-        await interaction.message.edit({ components: [container.container] }).catch(() => undefined)
+        await this.editResultsMessage(interaction.message)
         return true
     }
 
@@ -689,7 +752,7 @@ export class MoreOrLess extends AbstractCommands {
         if (!vote) {
             return this.messageHelper.replyToInteraction(interaction, 'Avstemningen for morgendagens kategori er ikke lenger åpen.', { ephemeral: true })
         }
-        if (await this.rejectVoteIfLocked(interaction, vote, slot)) return
+        if (await this.rejectVoteIfLocked(interaction, slot)) return
         vote.votes = vote.votes ?? {} // firebase drops empty objects, so a freshly created vote may come back without `votes`
         vote.votes[interaction.user.id] = choice
         await this.client.database.updateData(MoreOrLess.slotUpdates(slot, { vote }))
@@ -697,9 +760,7 @@ export class MoreOrLess extends AbstractCommands {
         this.messageHelper.sendLogMessage(`${interaction.user.username} stemte for ${this.candidateLogName(vote, choice)}${MoreOrLess.slotSuffix(slot)}`)
 
         interaction.deferUpdate()
-        const container = await this.buildResultsContainer(this.resolveUsername, true, slot)
-        this.addVoteComponents(container, vote, slot, null)
-        await interaction.message.edit({ components: [container.container] })
+        await this.editResultsMessage(interaction.message, { [slot]: vote })
     }
 
     /** Toggles the calling user's blacklist vote for a single candidate. Unlike the category vote, a user can blacklist any number of candidates. */
@@ -711,7 +772,7 @@ export class MoreOrLess extends AbstractCommands {
         if (!vote) {
             return this.messageHelper.replyToInteraction(interaction, 'Avstemningen for morgendagens kategori er ikke lenger åpen.', { ephemeral: true })
         }
-        if (await this.rejectVoteIfLocked(interaction, vote, slot)) return
+        if (await this.rejectVoteIfLocked(interaction, slot)) return
         if (!vote.votes?.[interaction.user.id]) {
             return this.messageHelper.replyToInteraction(interaction, 'Du må stemma på ein kategori før du kan velga stemma for å blacklista', {
                 ephemeral: true,
@@ -728,9 +789,7 @@ export class MoreOrLess extends AbstractCommands {
         )
 
         interaction.deferUpdate()
-        const container = await this.buildResultsContainer(this.resolveUsername, true, slot)
-        this.addVoteComponents(container, vote, slot)
-        await interaction.message.edit({ components: [container.container] })
+        await this.editResultsMessage(interaction.message, { [slot]: vote })
     }
 
     /** Lets a user who played the category that just closed (posted at 05:00) vote to permanently blacklist it. Goes through once every eligible voter agrees. */
@@ -765,7 +824,12 @@ export class MoreOrLess extends AbstractCommands {
         )
 
         interaction.deferUpdate()
-        await interaction.message.edit({ components: [MoreOrLess.buildBanVoteButtonRow(banVote)] })
+        // Only the categories whose button is on this message - one posted before the categories shared a message has just its own
+        const idsOnMessage = JSON.stringify(interaction.message.components.map((c) => c.toJSON()))
+        const banVotes = MoreOrLess.slots()
+            .map((s) => (s === slot ? banVote : MoreOrLess.slotState(storage, s).banVote))
+            .filter((b): b is IMoreOrLessBanVote => !!b && idsOnMessage.includes(`"MORE_OR_LESS_BAN_CATEGORY${MoreOrLess.slotTag(b.slot ?? 'short')}"`))
+        await interaction.message.edit({ components: [MoreOrLess.buildBanVoteButtonRow(banVotes)] })
     }
 
     private wipeGames() {
