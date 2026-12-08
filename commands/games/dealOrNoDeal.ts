@@ -183,7 +183,6 @@ export class DealOrNoDeal extends AbstractCommands {
         const offer = expectedValue * percentage
 
         const finalChipsOffer = Math.round(offer)
-        // 40% chance to get an effect item (from GameValues)
         const isEffectItem = RandomUtils.getRandomPercentage(GameValues.dealOrNoDeal.effectItemChance)
 
         if (isEffectItem) {

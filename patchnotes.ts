@@ -16,7 +16,7 @@ export class PatchNotes extends AbstractCommands {
         super(client)
     }
 
-    public static readonly currentVersion = '37.1.2'
+    public static readonly currentVersion = '37.1.3'
 
     static getCurrentPatchNotes() {
         const container = new SimpleContainer()
@@ -25,7 +25,7 @@ export class PatchNotes extends AbstractCommands {
 
         container.addComponent(text1, 'header')
 
-        const text = new TextDisplayBuilder().setContent(['* Bildene i Spotify-kategoriene i More or Less vises nå'].join('\n'))
+        const text = new TextDisplayBuilder().setContent(['* Deal or No Deal: banken tilbyr nå en effekt i stedet for chips 50% av gangene (før 10% i appen)'].join('\n'))
         container.addSeparator()
         container.addComponent(text, 'currentPatchNotes')
 
