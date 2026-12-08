@@ -17,8 +17,9 @@ export namespace RandomUtils {
     /**
      * Check if a random integer between 0 and 100 is lower than the provided parameter
      */
+    /** True `perc` percent of the time. 0-99 is exactly 100 values - 0-100 would be 101, and every chance a little lower than asked. */
     export function getRandomPercentage(perc: number) {
-        return getRandomInteger(0, 100) < perc
+        return getRandomInteger(0, 99) < perc
     }
 
     export function getFiftyFifty(): boolean {

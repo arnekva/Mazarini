@@ -79,7 +79,7 @@ export const mastermindValues = {
 
 // Mirrors general/values.ts (dealOrNoDeal) and the case tables in commands/games/dealOrNoDeal.ts in the bot repo.
 export const dondValues = {
-  effectItemChance: 10, // percent chance a bank offer is an effect instead of chips
+  effectItemChance: 50, // percent chance a bank offer is an effect instead of chips
   offerBase: 0.5,
   offerPerRound: 0.05,
 }
