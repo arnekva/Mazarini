@@ -86,8 +86,6 @@ interface TableView {
   roundStartCooldownMs?: number
   frameSeq?: number
   chat?: ChatMessage[]
-  /** Earned a "Deal på ny" from the round that just ended (a deathroll-pot stake that won). */
-  myGotRedealBonus?: boolean
   /** Only for spectators: what happened since their last poll, oldest first. */
   frames?: { seq: number; view: TableView }[]
 }
@@ -238,7 +236,6 @@ export function BlackjackGame({
               myChips: prev.myChips,
               myRedealsAvailable: prev.myRedealsAvailable,
               myRedealDeniedThisRound: prev.myRedealDeniedThisRound,
-              myGotRedealBonus: false,
               chat: prev.chat,
               iAmPlaying: prev.iAmPlaying,
               iAmSpectating: prev.iAmSpectating,
@@ -599,10 +596,6 @@ export function BlackjackGame({
         <p className={styles.info}>
           Siden du prøvde å gamble en deathroll-pott, er {table.potRefunds[discordUser.id]} chips lagt tilbake i potten.
         </p>
-      )}
-
-      {table.iAmPlaying && table.status === "roundOver" && table.myGotRedealBonus && (
-        <p className={styles.info}>🎁 Du vant med pott-innsatsen og fikk +1 "Deal på ny"!</p>
       )}
 
       {table.iAmSpectating && <p className={styles.info}>Du ser på - ikke med i spillet.</p>}

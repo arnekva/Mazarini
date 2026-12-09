@@ -101,8 +101,6 @@ interface BlackjackLobby {
   channelId?: string
   /** Bumped on every action; the action's resulting view is also stored as a frame (see writeFrame) so spectators can replay what they missed between polls. */
   frameSeq?: number
-  /** Players who earned a "Deal på ny" from the round that just resolved (a deathroll-pot stake that won) - only meaningful while status is "roundOver". */
-  redealBonusIds?: string[]
   /** The Discord message that is edited as the table plays (see syncLog), and what it says: how many rounds have been played and where
    * everyone who's played stands in total - kept per person (not per round) so the message stays the same size however long the table runs.
    * Someone who has left keeps their line. */
@@ -172,7 +170,6 @@ function normalizeLobby(raw: any): BlackjackLobby {
     ...(raw.roundOverAt ? { roundOverAt: raw.roundOverAt } : {}),
     ...(raw.channelId ? { channelId: raw.channelId } : {}),
     ...(raw.frameSeq ? { frameSeq: raw.frameSeq } : {}),
-    ...(raw.redealBonusIds ? { redealBonusIds: raw.redealBonusIds } : {}),
     ...(raw.logRef ? { logRef: raw.logRef } : {}),
     // `rounds` is what a table opened before the totals existed kept instead: one text per round.
     ...(raw.roundsPlayed || raw.rounds ? { roundsPlayed: raw.roundsPlayed ?? Object.values(raw.rounds).length } : {}),
@@ -279,11 +276,6 @@ function applyToPotBankrolls(lobby: BlackjackLobby, chipDeltas: Record<string, n
   }
 }
 
-/** A player who staked real deathroll-pot money and won a hand this round earns a "Deal på ny". */
-function redealBonusRecipients(lobby: BlackjackLobby): string[] {
-  return lobby.playerOrder.filter((id) => lobby.players[id].deathrollPotStake > 0 && lobby.results?.[id]?.some((r) => r === "win" || r === "blackjack"))
-}
-
 /** What a lobby-mutating `compute` callback hands back to runLobbyMutation: the new lobby state to
  * write, plus any side effects (chip changes, a deathroll-pot refund) - kept separate from `lobby`
  * so they can be applied in one clear place after the write, rather than scattered through each
@@ -293,25 +285,16 @@ interface LobbyMutationOutcome {
   /** userId -> chip delta (can be negative, e.g. an ante) to apply after the write. */
   chipDeltas?: Record<string, number>
   potRefundTotal?: number
-  /** Players to grant one "Deal på ny" - filled in by settleRound, never by an action's own compute. */
-  redealBonusIds?: string[]
 }
 
 type LobbyMutationResult = LobbyMutationOutcome | { error: string; status?: number }
 
-/** Called on whatever a mutation produced: if it just resolved a round, works out who earned a "Deal på ny" (kept on the lobby so the table can say so)
- * and returns them; if a round is no longer over, clears the note. `roundOverAtBefore` tells "resolved just now" apart from "was already over". */
-function settleRound(lobby: BlackjackLobby, roundOverAtBefore: number | undefined): string[] {
-  if (lobby.status !== "roundOver") {
-    delete lobby.redealBonusIds
-    return []
-  }
-  if (lobby.roundOverAt === roundOverAtBefore) return []
-  const ids = redealBonusRecipients(lobby)
-  if (ids.length > 0) lobby.redealBonusIds = ids
-  else delete lobby.redealBonusIds
+/** Called on whatever a mutation produced: if it just resolved a round, adds it to the table's totals.
+ * `roundOverAtBefore` tells "resolved just now" apart from "was already over".
+ * No "Deal på ny" is handed out here - that only comes with winning the deathroll pot itself (see deathroll.ts). */
+function settleRound(lobby: BlackjackLobby, roundOverAtBefore: number | undefined) {
+  if (lobby.status !== "roundOver" || lobby.roundOverAt === roundOverAtBefore) return
   addRoundToTotals(lobby)
-  return ids
 }
 
 // ---------- the Discord log message ----------
@@ -409,7 +392,7 @@ async function runLobbyMutation(
       return undefined
     }
     applyToPotBankrolls(result.lobby, result.chipDeltas)
-    result.redealBonusIds = settleRound(result.lobby, roundOverAtBefore)
+    settleRound(result.lobby, roundOverAtBefore)
     result.lobby.frameSeq = seq
     box.outcome = result
     return result.lobby
@@ -426,14 +409,13 @@ async function runLobbyMutation(
   return Response.json(await publicView(firebase, instanceId, lobby, userId))
 }
 
-type OutcomeEffects = { chipDeltas?: Record<string, number>; potRefundTotal?: number; redealBonusIds?: string[] }
+type OutcomeEffects = { chipDeltas?: Record<string, number>; potRefundTotal?: number }
 
-/** The chip payouts/charges, pot refund and "Deal på ny" bonuses a mutation produced, as one set of server-side increments -
+/** The chip payouts/charges and pot refund a mutation produced, as one set of server-side increments -
  * no read-then-write, so they can't collide with anything else touching the same balance (the bot, another game). */
 function outcomeUpdates(outcome: OutcomeEffects): Record<string, unknown> {
   const updates: Record<string, unknown> = {}
   for (const [id, delta] of Object.entries(outcome.chipDeltas ?? {})) if (delta) updates[`users/${id}/chips`] = increment(delta)
-  for (const id of outcome.redealBonusIds ?? []) updates[`users/${id}/effects/positive/blackjackReDeals`] = increment(1)
   // Into the pending pot, which the bot drains into the real one - see FirebaseHelper.addToDeathrollPot.
   if (outcome.potRefundTotal) updates["other/deathrollPotPending"] = increment(outcome.potRefundTotal)
   return updates
@@ -477,7 +459,8 @@ async function leaveLobby(firebase: FirebaseHelper, instanceId: string, lobbyId:
     const roundOverAtBefore = current.roundOverAt
     const resolved = resolveDealer(current)
     applyToPotBankrolls(resolved.lobby, resolved.chipDeltas)
-    box.outcome = { chipDeltas: resolved.chipDeltas, potRefundTotal: resolved.potRefundTotal, redealBonusIds: settleRound(resolved.lobby, roundOverAtBefore) }
+    settleRound(resolved.lobby, roundOverAtBefore)
+    box.outcome = { chipDeltas: resolved.chipDeltas, potRefundTotal: resolved.potRefundTotal }
     box.resolved = true
     return resolved.lobby
   })
@@ -531,7 +514,6 @@ function tableView(lobby: BlackjackLobby, userId: string, me: { chips?: number; 
     status: lobby.status,
     buyIn: lobby.buyIn,
     frameSeq: lobby.frameSeq ?? 0,
-    myGotRedealBonus: !!lobby.redealBonusIds?.includes(userId),
     myChips: me.chips ?? 0,
     myRedealsAvailable: usableRedeals(lobby.players[userId], me.redeals ?? 0),
     myPotBankroll: lobby.players[userId]?.potBankroll,

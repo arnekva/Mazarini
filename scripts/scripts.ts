@@ -83,6 +83,25 @@ export class Scripts {
         }
     }
 
+    /** Removes every user's blackjack "Deal på ny" (DPN). Goes through updateUser so the user cache stays in step.
+     * Returns how many users had any, and how many redeals were removed in total. */
+    public async wipeBlackjackRedeals(): Promise<{ wiped: number; total: number }> {
+        const users = await this.client.database.getAllUsers()
+        let wiped = 0
+        let total = 0
+        for (const user of users) {
+            const redeals = user.effects?.positive?.blackjackReDeals
+            if (redeals === undefined) continue
+            if (redeals > 0) {
+                wiped++
+                total += redeals
+            }
+            delete user.effects.positive.blackjackReDeals
+            await this.client.database.updateUser(user)
+        }
+        return { wiped, total }
+    }
+
     /** New flag/outline/capital puzzles and a new Mastermind code, the same as the daily job makes */
     public async regenerateDailyTasks() {
         const users = await this.client.database.getAllUsers()
