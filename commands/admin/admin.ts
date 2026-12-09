@@ -662,6 +662,7 @@ Bruk den i Activities for å spille.`
                             { value: 'clear_user_cache', label: 'Tøm brukercache (tvinger ny henting fra Firebase)' },
                             { value: 'seed_mol_blacklist', label: 'Push MOL-blacklist (hardkodet liste) til Firebase' },
                             { value: 'add_kjlu_series', label: 'Legg til KJLU-serien og gjør den til default (nullstiller valgt loot-serie)' },
+                            { value: 'wipe_blackjack_redeals', label: 'Fjern alle "Deal på ny" (blackjack redeals) fra alle brukere' },
                         ],
                     },
                 },
@@ -713,6 +714,14 @@ Bruk den i Activities for å spille.`
                 'KJLU-serien er lagt til (en gammel KJCU-serie er erstattet, og loot/stats fra KJCU er flyttet over), og alles valgte loot-serie er nullstilt. Restart botten for at den skal bli default (serielisten caches).'
             )
             this.messageHelper.sendLogMessage(`[Scripts] ${modalInteraction.user.username} la til KJLU-serien og nullstilte alles valgte loot-serie.`)
+        }
+        if (selected.includes('wipe_blackjack_redeals')) {
+            const scripts = new Scripts(this.client)
+            const res = await scripts.wipeBlackjackRedeals()
+            results.push(`Fjernet "Deal på ny" fra ${res.wiped} brukere (${res.total} redeals totalt).`)
+            this.messageHelper.sendLogMessage(
+                `[Scripts] ${modalInteraction.user.username} fjernet alle "Deal på ny" (${res.total} redeals fordelt på ${res.wiped} brukere).`
+            )
         }
 
         await modalInteraction.editReply(results.length ? results.join('\n') : 'Ingenting valgt.')
