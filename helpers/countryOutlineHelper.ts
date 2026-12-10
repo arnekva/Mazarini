@@ -24,19 +24,24 @@ async function getCountryFeatures(): Promise<any[]> {
 // The atlas is Natural Earth, which draws borders by who controls an area on the ground. That isn't what we want for the outline game:
 //   - Crimea is part of Ukraine - the atlas has it as a piece of Russia
 //   - Western Sahara is the whole territory - the atlas gives everything west of the sand wall to Morocco and keeps only the strip east of it
-//   - Kosovo is its own country - the atlas has its shape but no country code, so it could never come up
+//   - Kosovo and Somaliland are their own countries - the atlas has their shapes but no country code, so they could never come up
+//   - Cyprus is the whole island - the atlas cuts out Northern Cyprus, the UN buffer zone and the British bases
 
-/** Kosovo has no ISO numeric code (REST Countries' ccn3 is empty), so it goes by its cca3 instead - see outlineIdOf. */
-export const KOSOVO_OUTLINE_ID = 'UNK'
-/** Which id a country's outline is stored under: its ccn3, or for Kosovo (which has none) its cca3. */
-export const outlineIdOf = (country: { ccn3?: string; cca3?: string }) => country.ccn3 || (country.cca3 === KOSOVO_OUTLINE_ID ? KOSOVO_OUTLINE_ID : '')
-/** geoBoundaries knows Kosovo by its user-assigned code, not REST Countries' UNK. */
+/** Countries with no ISO numeric code: the atlas shape (by its name there) and the id it's stored under instead. Kosovo goes by its cca3
+ * from REST Countries; Somaliland has no code at all and isn't in REST Countries either (see EXTRA_COUNTRIES in dailyHubChallengesJob.ts). */
+const OUTLINE_ID_BY_NAME: Record<string, string> = { Kosovo: 'UNK', Somaliland: 'SOMALILAND' }
+/** Which id a country's outline is stored under: its ccn3, or for a country without one, its entry in OUTLINE_ID_BY_NAME. */
+export const outlineIdOf = (country: { name: { common: string }; ccn3?: string }) => country.ccn3 || OUTLINE_ID_BY_NAME[country.name.common] || ''
+/** geoBoundaries knows Kosovo by its user-assigned code, not REST Countries' UNK. (Somaliland has no cca3, so it's never looked up there.) */
 const GEOBOUNDARIES_CODE: Record<string, string> = { UNK: 'XKX' }
 
 const UKRAINE = '804'
 const RUSSIA = '643'
 const MOROCCO = '504'
 const WESTERN_SAHARA = '732'
+const CYPRUS = '196'
+/** The atlas pieces that are joined onto Cyprus, by their names there. */
+const REST_OF_CYPRUS = ['N. Cyprus', 'Cyprus U.N. Buffer Zone', 'Akrotiri', 'Dhekelia']
 /** The pieces of Russia's shape inside this box (by their centre) are Crimea - the peninsula, Sevastopol and the islets around it. The Taman
  * peninsula on the Russian side of the Kerch Strait starts east of it, and is part of Russia's mainland piece anyway. */
 const CRIMEA_BOX = { west: 32.3, east: 36.65, south: 44.2, north: 46.3 }
@@ -46,8 +51,10 @@ const WESTERN_SAHARA_NORTH = 27 + 40 / 60
 function applyRecognisedBorders(features: any[], feature: any, merge: any): any[] {
     const byId = (id: string) => features.find((f) => f.id === id)
 
-    const kosovo = features.find((f) => f.properties?.name === 'Kosovo')
-    if (kosovo && !kosovo.id) kosovo.id = KOSOVO_OUTLINE_ID
+    for (const [name, id] of Object.entries(OUTLINE_ID_BY_NAME)) {
+        const piece = features.find((f) => f.properties?.name === name)
+        if (piece && !piece.id) piece.id = id
+    }
 
     try {
         moveCrimeaToUkraine(byId(UKRAINE), byId(RUSSIA), feature, merge)
@@ -58,6 +65,12 @@ function applyRecognisedBorders(features: any[], feature: any, merge: any): any[
         giveWesternSaharaItsTerritory(byId(WESTERN_SAHARA), byId(MOROCCO))
     } catch (err) {
         console.warn('Klarte ikke å gi Vest-Sahara hele territoriet i omrisset - bruker atlaset', err)
+    }
+    try {
+        const joined = joinWholeIsland(byId(CYPRUS), merge)
+        if (joined) return features.filter((f) => !REST_OF_CYPRUS.includes(f.properties?.name))
+    } catch (err) {
+        console.warn('Klarte ikke å slå sammen Kypros i omrisset - bruker atlaset', err)
     }
     return features
 }
@@ -82,6 +95,17 @@ function moveCrimeaToUkraine(ukraine: any, russia: any, feature: any, merge: any
 
     ukraine.geometry = merge(worldAtlas, [ukraineTopo, ...crimea.map((arcs) => ({ type: 'Polygon', arcs }))])
     russia.geometry = feature(worldAtlas, { type: 'MultiPolygon', arcs: restOfRussia }).geometry
+}
+
+/** Cyprus, Northern Cyprus, the buffer zone between them and the two British bases make up the island; they share arcs, so merge() gives the
+ * island's outline alone - the shape on the flag. Returns whether it was done. */
+function joinWholeIsland(cyprus: any, merge: any): boolean {
+    const geometries = worldAtlas.objects.countries.geometries as any[]
+    const cyprusTopo = geometries.find((g) => g.id === CYPRUS)
+    const rest = geometries.filter((g) => REST_OF_CYPRUS.includes(g.properties?.name))
+    if (!cyprus || !cyprusTopo || rest.length === 0) return false
+    cyprus.geometry = merge(worldAtlas, [cyprusTopo, ...rest])
+    return true
 }
 
 /** Morocco is cut at the border parallel, and what's south of it is joined onto the atlas's Western Sahara strip. The two share the arcs of the
@@ -170,7 +194,7 @@ function joinAlongSharedEdges(a: Ring, b: Ring): Ring | undefined {
     return joined.length === kept.length + 1 && key(joined[joined.length - 1]) === key(start) ? joined : undefined
 }
 
-/** Country ids (ISO 3166-1 numeric, matches REST Countries' ccn3 - or KOSOVO_OUTLINE_ID, see outlineIdOf) that have geometry in the bundled atlas. */
+/** Country ids (ISO 3166-1 numeric, matches REST Countries' ccn3 - or an OUTLINE_ID_BY_NAME id, see outlineIdOf) that have geometry in the bundled atlas. */
 export async function getOutlineCapableCcn3s(): Promise<Set<string>> {
     const features = await getCountryFeatures()
     return new Set(features.map((f: any) => f.id as string))

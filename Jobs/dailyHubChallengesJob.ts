@@ -71,8 +71,11 @@ function flagPngUrl(cca2: string): string {
 // despite being tagged `independent: false` there - contested-statehood cases (Taiwan, Palestine) or
 // widely-known distinct territories (Hong Kong, Western Sahara), not simple "just part of another country" ones.
 const KEEP_DESPITE_DEPENDENT = new Set(['Hong Kong', 'Taiwan', 'Palestine', 'Western Sahara'])
+/** Countries `world-countries` doesn't have at all. With no cca2 there's no flag on flagcdn, so these sit out the Flag game.
+ * Same list as EXTRA_COUNTRIES in the Activities app's lib/countryLists.ts - kept in sync by hand. */
+const EXTRA_COUNTRIES: Country[] = [{ name: { common: 'Somaliland' }, capital: ['Hargeisa'], cca2: '', independent: true }]
 function getCountries(): Country[] {
-    return (worldCountries as Country[]).filter((c) => c.independent !== false || KEEP_DESPITE_DEPENDENT.has(c.name.common))
+    return [...(worldCountries as Country[]).filter((c) => c.independent !== false || KEEP_DESPITE_DEPENDENT.has(c.name.common)), ...EXTRA_COUNTRIES]
 }
 
 /** Generates today's shared daily-hub puzzles (Flag, Outline, Capital) - same for every user, like the

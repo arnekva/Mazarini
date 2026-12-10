@@ -1,5 +1,8 @@
-import countries from "world-countries"
+import worldCountries from "world-countries"
 import { capitalOf } from "./capitalOverrides"
+import { EXTRA_COUNTRIES } from "./countryLists"
+
+const countries = [...worldCountries, ...EXTRA_COUNTRIES]
 
 type LatLng = [number, number]
 
