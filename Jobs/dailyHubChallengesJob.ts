@@ -1,5 +1,5 @@
 import { MazariniClient } from '../client/MazariniClient'
-import { getCountryOutlinePath, getOutlineCapableCcn3s } from '../helpers/countryOutlineHelper'
+import { getCountryOutlinePath, getOutlineCapableCcn3s, outlineIdOf } from '../helpers/countryOutlineHelper'
 import { JobStatus } from '../helpers/emojiHelper'
 import { IDailyHubChallenges, IDailyHubCountryChallenge, IDailyHubOutlineChallenge, MazariniUser } from '../interfaces/database/databaseInterface'
 import { RandomUtils } from '../utils/randomUtils'
@@ -83,7 +83,7 @@ export async function generateDailyHubChallenges(client: MazariniClient, users: 
         const withCapital = countries.filter((c) => c.name?.common && capitalOf(c))
         const withFlag = countries.filter((c) => c.name?.common && c.cca2)
         const outlineCapableIds = await getOutlineCapableCcn3s()
-        const withOutline = countries.filter((c) => c.name?.common && c.ccn3 && outlineCapableIds.has(c.ccn3))
+        const withOutline = countries.filter((c) => c.name?.common && outlineIdOf(c) && outlineCapableIds.has(outlineIdOf(c)))
 
         if (withCapital.length < DISTRACTOR_COUNT + 1 || withFlag.length < DISTRACTOR_COUNT + 1 || withOutline.length < DISTRACTOR_COUNT + 1) {
             return 'failed'
@@ -115,7 +115,7 @@ export async function generateDailyHubChallenges(client: MazariniClient, users: 
             const { picked, newPrevious } = pickWithHistory(available, outlineHistory)
             outlineHistory = newPrevious
             usedOutlines.push(picked)
-            const outline = await getCountryOutlinePath(picked.ccn3, picked.cca3)
+            const outline = await getCountryOutlinePath(outlineIdOf(picked), picked.cca3)
             if (!outline) continue
             outlineItems.push({
                 options: shuffled([picked.name.common, ...pickDistractors(withOutline, picked, DISTRACTOR_COUNT).map((c) => c.name.common)]),
