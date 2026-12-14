@@ -335,12 +335,12 @@ export const GameValues: GameValuesType = {
             otherwise: 'legendary', // long, 120+: up to 100k
         },
         rewards: {
-            tier1: 400, // 1-10
-            tier2: 300, // 11-20
-            tier3: 250, // 21-30
-            tier4: 200, // 31-40
-            tier5: 150, // 41-50
-            tier6: 50, // 51+
+            tier1: 350, // 1-10
+            tier2: 250, // 11-20
+            tier3: 200, // 21-30
+            tier4: 150, // 31-40
+            tier5: 100, // 41-50
+            tier6: 0, // 51+
             completed: 2500,
             bestAttempt: 4000,
             bestAttemptShards: 0,
@@ -378,7 +378,7 @@ export const GameValues: GameValuesType = {
 
     // Daily Claim
     daily: {
-        baseReward: 1000,
+        baseReward: 2000,
         streakMultiplier: 1.0, // Multiplies with streak
         streak4Reward: 'box',
         streak7Reward: 'chest',
@@ -439,7 +439,7 @@ export const GameValues: GameValuesType = {
     wordle: {
         reward: 10000,
         rewardShards: 0,
-        wordleCapPerPerson: 5000,
+        wordleCapPerPerson: 4000,
     },
     loot: {
         chestEffectOdds: {

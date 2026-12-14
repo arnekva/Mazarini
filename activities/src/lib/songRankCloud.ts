@@ -59,11 +59,14 @@ export function fromCompact(compact: CompactProgress, tracks: RankTrack[]): Rank
   }
 }
 
-export async function loadCloudProgress(accessToken: string): Promise<CompactProgress | null> {
-  const res = await callApi<{ progress: CompactProgress | null }>("/api/songrank/progress", accessToken)
+// A named slot (`?list=` on the page) is its own ranking, saved apart from the main one.
+const progressUrl = (slot?: string | null) => (slot ? `/api/songrank/progress?slot=${encodeURIComponent(slot)}` : "/api/songrank/progress")
+
+export async function loadCloudProgress(accessToken: string, slot?: string | null): Promise<CompactProgress | null> {
+  const res = await callApi<{ progress: CompactProgress | null }>(progressUrl(slot), accessToken)
   return res.progress
 }
 
-export async function saveCloudProgress(accessToken: string, compact: CompactProgress): Promise<void> {
-  await callApi("/api/songrank/progress", accessToken, { method: "PUT", body: JSON.stringify(compact) })
+export async function saveCloudProgress(accessToken: string, compact: CompactProgress, slot?: string | null): Promise<void> {
+  await callApi(progressUrl(slot), accessToken, { method: "PUT", body: JSON.stringify(compact) })
 }

@@ -6,26 +6,29 @@ import { RankState } from "./songRanker"
 // into the new state machine - it just quietly stops resuming instead of crashing.
 const KEY = "songRank:v2"
 
-export function saveProgress(state: RankState) {
+// A named ranking slot (`?list=` on the page) keeps its own save next to the main one.
+const keyFor = (slot?: string | null) => (slot ? `${KEY}:${slot}` : KEY)
+
+export function saveProgress(state: RankState, slot?: string | null) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(state))
+    localStorage.setItem(keyFor(slot), JSON.stringify(state))
   } catch {
     // storage unavailable (private mode, quota, etc.) - progress just won't resume, non-fatal
   }
 }
 
-export function loadProgress(): RankState | null {
+export function loadProgress(slot?: string | null): RankState | null {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = localStorage.getItem(keyFor(slot))
     return raw ? (JSON.parse(raw) as RankState) : null
   } catch {
     return null
   }
 }
 
-export function clearProgress() {
+export function clearProgress(slot?: string | null) {
   try {
-    localStorage.removeItem(KEY)
+    localStorage.removeItem(keyFor(slot))
   } catch {
     // ignore
   }

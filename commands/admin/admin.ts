@@ -684,6 +684,11 @@ Bruk den i Activities for å spille.`
                             { value: 'seed_mol_blacklist', label: 'Push MOL-blacklist (hardkodet liste) til Firebase' },
                             { value: 'add_kjlu_series', label: 'Legg til KJLU-serien og gjør den til default (nullstiller valgt loot-serie)' },
                             { value: 'wipe_blackjack_redeals', label: 'Fjern alle "Deal på ny" (blackjack redeals) fra alle brukere' },
+                            { value: 'push_lucky_wheel', label: 'Push lykkehjul-premiene (hardkodet liste i scripts.ts) til Firebase' },
+                            {
+                                value: 'add_mazarini2_series',
+                                label: 'Legg til Mazarini Loot 2.0, last opp emojiene og gjør den til default (nullstiller valgt loot-serie)',
+                            },
                         ],
                     },
                 },
@@ -743,6 +748,20 @@ Bruk den i Activities for å spille.`
             this.messageHelper.sendLogMessage(
                 `[Scripts] ${modalInteraction.user.username} fjernet alle "Deal på ny" (${res.total} redeals fordelt på ${res.wiped} brukere).`
             )
+        }
+        if (selected.includes('push_lucky_wheel')) {
+            new Scripts(this.client).setLuckyWheelRewards()
+            results.push('Lykkehjul-premiene er pushet til Firebase.')
+            this.messageHelper.sendLogMessage(`[Scripts] ${modalInteraction.user.username} pushet lykkehjul-premiene til Firebase.`)
+        }
+        if (selected.includes('add_mazarini2_series')) {
+            const scripts = new Scripts(this.client)
+            const uploaded = await scripts.addMazarini2Series()
+            this.client.database.clearUserCache() // every user's default loot series was just reset
+            results.push(
+                `Mazarini Loot 2.0 er lagt til (${uploaded} nye emojis lastet opp), og alles valgte loot-serie er nullstilt. Restart botten for at den skal bli default (serielisten caches).`
+            )
+            this.messageHelper.sendLogMessage(`[Scripts] ${modalInteraction.user.username} la til Mazarini Loot 2.0 og nullstilte alles valgte loot-serie.`)
         }
 
         await modalInteraction.editReply(results.length ? results.join('\n') : 'Ingenting valgt.')

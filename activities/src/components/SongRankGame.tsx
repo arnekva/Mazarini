@@ -35,24 +35,30 @@ export function SongRankGame({ accessToken }: { accessToken: string | null }) {
   const cloudTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Songs already added to the target playlist this session - undoing a "Behold" and keeping the song again mustn't add it twice.
   const addedToTarget = useRef(new Set<string>())
+  // `?list=<name>` on the page picks a separate ranking with its own local and cloud save, so ranking
+  // another playlist leaves the main one alone. undefined until the URL has been read on the client.
+  const [slot, setSlot] = useState<string | null | undefined>(undefined)
 
   useEffect(() => {
-    setSaved(loadProgress())
+    const fromUrl = new URLSearchParams(window.location.search).get("list")
+    const next = fromUrl && /^[A-Za-z0-9_-]{1,40}$/.test(fromUrl) ? fromUrl : null
+    setSlot(next)
+    setSaved(loadProgress(next))
   }, [])
 
   useEffect(() => {
-    if (!isAdmin || !accessToken) return
-    loadCloudProgress(accessToken)
+    if (!isAdmin || !accessToken || slot === undefined) return
+    loadCloudProgress(accessToken, slot)
       .then(setCloud)
       .catch(() => {})
-  }, [isAdmin, accessToken])
+  }, [isAdmin, accessToken, slot])
 
   function scheduleCloudSave(next: RankState) {
     if (!isAdmin || !accessToken) return
     if (cloudTimer.current) clearTimeout(cloudTimer.current)
     cloudTimer.current = setTimeout(() => {
       const compact = toCompact(next)
-      saveCloudProgress(accessToken, compact)
+      saveCloudProgress(accessToken, compact, slot)
         .then(() => setCloud(compact))
         .catch(() => {})
     }, CLOUD_SAVE_DELAY_MS)
@@ -68,7 +74,7 @@ export function SongRankGame({ accessToken }: { accessToken: string | null }) {
 
   function update(next: RankState) {
     setState(next)
-    saveProgress(next)
+    saveProgress(next, slot)
     scheduleCloudSave(next)
   }
 
@@ -179,7 +185,7 @@ export function SongRankGame({ accessToken }: { accessToken: string | null }) {
   }
 
   function restart() {
-    clearProgress()
+    clearProgress(slot)
     setSaved(null)
     setState(null)
     setScreen("input")
@@ -217,6 +223,8 @@ export function SongRankGame({ accessToken }: { accessToken: string | null }) {
             )}
           </div>
         )}
+
+        {slot && <p className={styles.progress}>Egen rangering: {slot}</p>}
 
         <p>Lim inn lenken til en offentlig Spotify-spilleliste. For hver låt velger du hopp over eller behold - beholder du den, plasserer du den med det samme opp mot de du allerede har rangert.</p>
         {saved && (

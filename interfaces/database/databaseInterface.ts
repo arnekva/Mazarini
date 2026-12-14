@@ -275,6 +275,8 @@ export interface ILootSystem {
 
 export interface ILootSeries {
     name: string
+    /** Shown instead of name where the series is listed - name is a database key and can't hold spaces or dots */
+    displayName?: string
     added: Date
     hasColor: boolean
     common: string[]
@@ -301,6 +303,7 @@ export interface IUserLoot {
     lotr?: IUserLootSeries
     lootfice?: IUserLootSeries
     kjlu?: IUserLootSeries
+    mazarini2?: IUserLootSeries
     mazariniCCG?: IUserLootSeries
     swCCG?: IUserLootSeries
     hpCCG?: IUserLootSeries

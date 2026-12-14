@@ -3,16 +3,27 @@ import { FirebaseHelper } from "@/lib/db/firebaseHelper"
 import { authenticateRequest } from "@/lib/discordAuth"
 
 // Song Rank is admin-only, and so is its cloud save - one ranking per admin, other/songRank/{userId}.
-const progressPath = (userId: string) => `other/songRank/${userId}`
-const backupPath = (userId: string) => `other/songRankBackup/${userId}`
+// A named slot (`?slot=`) is a separate ranking with its own save and backup, so ranking another
+// playlist doesn't replace the main one.
+const progressPath = (userId: string, slot: string | null) => (slot ? `other/songRankSlots/${userId}/${slot}` : `other/songRank/${userId}`)
+const backupPath = (userId: string, slot: string | null) => (slot ? `other/songRankSlotBackups/${userId}/${slot}` : `other/songRankBackup/${userId}`)
+
+/** undefined = an invalid slot name (rejected), null = the main ranking. */
+function readSlot(request: Request): string | null | undefined {
+  const slot = new URL(request.url).searchParams.get("slot")
+  if (!slot) return null
+  return /^[A-Za-z0-9_-]{1,40}$/.test(slot) ? slot : undefined
+}
 const MAX_FIELD_CHARS = 300_000
 
 export async function GET(request: Request) {
   const { user, error } = await authenticateRequest(request)
   if (error) return error
   if (!isAdminUser(user.id)) return Response.json({ error: "Forbidden" }, { status: 403 })
+  const slot = readSlot(request)
+  if (slot === undefined) return Response.json({ error: "Ugyldig slot" }, { status: 400 })
 
-  const progress = await new FirebaseHelper().getData(progressPath(user.id))
+  const progress = await new FirebaseHelper().getData(progressPath(user.id, slot))
   return Response.json({ progress: progress ?? null })
 }
 
@@ -20,6 +31,8 @@ export async function PUT(request: Request) {
   const { user, error } = await authenticateRequest(request)
   if (error) return error
   if (!isAdminUser(user.id)) return Response.json({ error: "Forbidden" }, { status: 403 })
+  const slot = readSlot(request)
+  if (slot === undefined) return Response.json({ error: "Ugyldig slot" }, { status: 400 })
 
   const body = await request.json()
   const valid =
@@ -49,10 +62,10 @@ export async function PUT(request: Request) {
   // A different `order` means a brand-new ranking is replacing this one - keep the old one around
   // if it had real progress, so a stray "start new" can't destroy it for good.
   const firebase = new FirebaseHelper()
-  const existing = await firebase.getData(progressPath(user.id))
+  const existing = await firebase.getData(progressPath(user.id, slot))
   if (existing && existing.order !== body.order && (existing.processed ?? 0) > 0) {
-    await firebase.updateData({ [backupPath(user.id)]: existing })
+    await firebase.updateData({ [backupPath(user.id, slot)]: existing })
   }
-  await firebase.updateData({ [progressPath(user.id)]: doc })
+  await firebase.updateData({ [progressPath(user.id, slot)]: doc })
   return Response.json({ ok: true })
 }

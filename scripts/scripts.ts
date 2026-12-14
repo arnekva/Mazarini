@@ -1,5 +1,6 @@
 import { ApplicationEmojiManager } from 'discord.js'
 import * as fs from 'fs'
+import sharp from 'sharp'
 import { MazariniClient } from '../client/MazariniClient'
 import { hpCCG } from '../commands/ccg/cards/hpCCG'
 import { mazariniCCG } from '../commands/ccg/cards/mazariniCCG'
@@ -270,6 +271,33 @@ export class Scripts {
         const series = { ...kjlu_series, added: existing?.added ?? kjlu_series.added, unobtainableHolder: existing?.unobtainableHolder ?? '' }
         const hasKjlu = allSeries.some((s) => s.name === series.name)
         this.client.database.setLootSeries(hasKjlu ? allSeries.map((s) => (s.name === series.name ? series : s)) : [...allSeries, series])
+    }
+
+    /** Adds Mazarini Loot 2.0 (or updates its items, keeping the added date), uploads its application emojis from the motives,
+     * and clears everyone's chosen loot series so the newest series - this one - becomes the default. Returns how many emojis were uploaded */
+    public async addMazarini2Series(): Promise<number> {
+        const allSeries = (await this.client.database.getLootboxSeries()) ?? []
+        const existing = allSeries.find((series) => series.name === mazarini2_series.name)
+        const series = { ...mazarini2_series, added: existing?.added ?? mazarini2_series.added }
+        this.client.database.setLootSeries(existing ? allSeries.map((s) => (s.name === series.name ? series : s)) : [...allSeries, series])
+
+        const users = await this.client.database.getAllUsers()
+        for (const user of users.filter((u) => !!u.userSettings?.activeLootSeries)) {
+            user.userSettings.activeLootSeries = ''
+            await this.client.database.updateUser(user)
+        }
+
+        const appEmojis = await this.client.application.emojis.fetch()
+        let uploaded = 0
+        for (const id of [...series.common, ...series.rare, ...series.epic, ...series.legendary]) {
+            const name = `${series.name}_${id}_n`
+            if (appEmojis.some((emoji) => emoji.name === name)) continue
+            const motive = fs.readFileSync(`res/loot/${series.name}/motives/${id}_n.png`)
+            const emoji = await sharp(motive).resize({ width: 128, height: 128, fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer()
+            await this.client.application.emojis.create({ name, attachment: emoji })
+            uploaded++
+        }
+        return uploaded
     }
 
     /** Moves anything a user got while the series was called 'kjcu' (items, stats, pity, background) over to 'kjlu'. Returns whether anything moved. */
@@ -744,6 +772,67 @@ export const kjlu_series: ILootSeries = {
     },
 }
 
+/** Mazarini Loot 2.0: the Mazarini emojis, no colors (like LOTR). Ids are emoji names (mazarini2_<id>_n) and file names in res/loot/mazarini2/motives */
+const mazarini2_items: Record<Exclude<ItemRarity, ItemRarity.Unobtainable>, Record<string, string>> = {
+    [ItemRarity.Common]: {
+        arne: 'Arne',
+        arnesuperior: 'Arne Superior',
+        arne_satisfied: 'Arne Satisfied',
+        arne_not_amused: 'Arne Not Amused',
+        arne_wtf: 'Arne WTF',
+        arne_gun: 'Arne Gun',
+        arne_shrug: 'Arne Shrug',
+        arne_disgusted: 'Arne Disgusted',
+        arne_2: 'Arne II',
+        arne_caveman: 'Arne Caveman',
+        arne_code: 'Arne Code',
+        arne_goat: 'Arne Goat',
+        arne_huh: 'Arne Huh',
+        arne_kms: 'Arne KMS',
+        arne_neck: 'Arne Neck',
+        arne_will_find_you: 'Arne Will Find You',
+        solbrent_arne: 'Solbrent Arne',
+        solbrent_arne_gun: 'Solbrent Arne Gun',
+        arnenymous: 'Arnenymous',
+    },
+    [ItemRarity.Rare]: {
+        geggireally: 'Geggi Really',
+        geggiexcited: 'Geggi Excited',
+        geggi_satisfied: 'Geggi Satisfied',
+        geggi_gun: 'Geggi Gun',
+        geggi_kill: 'Geggi Kill',
+        geggi_gold: 'Geggi Gold',
+    },
+    [ItemRarity.Epic]: {
+        henrik: 'Henrik',
+        henrik_red: 'Red Henrik',
+        hhhhheeehhhhhh: 'Hhhhheeehhhhhh',
+        hhhhheeehhhhh_gun: 'Hhhhheeehhhhh Gun',
+    },
+    [ItemRarity.Legendary]: {
+        thomas: 'Thomas',
+        david_wallace: 'David Wallace',
+    },
+}
+
+export const mazarini2_series: ILootSeries = {
+    name: 'mazarini2',
+    displayName: 'Mazarini Loot 2.0',
+    added: new Date(),
+    common: Object.keys(mazarini2_items.common),
+    rare: Object.keys(mazarini2_items.rare),
+    epic: Object.keys(mazarini2_items.epic),
+    legendary: Object.keys(mazarini2_items.legendary),
+    hasColor: false,
+    hasUnobtainable: false,
+    displayNames: {
+        ...mazarini2_items.common,
+        ...mazarini2_items.rare,
+        ...mazarini2_items.epic,
+        ...mazarini2_items.legendary,
+    },
+}
+
 export interface gifTemplate {
     name: string
     rarity?: ItemRarity
@@ -861,22 +950,22 @@ const lotrInventoryArts: ILootSeriesInventoryArt[] = [
 
 // Total weight: 100. Each 500 chips slice = 17%, every other chip slice = 5%, the loot chest = 1%.
 export const luckyWheelRewards: ILuckyWheelReward[] = [
-    { name: '4000 chips', type: LuckyWheelRewardType.chips, amount: 4000, weight: 5 },
+    { name: '4500 chips', type: LuckyWheelRewardType.chips, amount: 4500, weight: 5 },
+    { name: '3500 chips', type: LuckyWheelRewardType.chips, amount: 3500, weight: 5 },
     { name: '3000 chips', type: LuckyWheelRewardType.chips, amount: 3000, weight: 5 },
     { name: '2500 chips', type: LuckyWheelRewardType.chips, amount: 2500, weight: 5 },
     { name: '2000 chips', type: LuckyWheelRewardType.chips, amount: 2000, weight: 5 },
     { name: '1500 chips', type: LuckyWheelRewardType.chips, amount: 1500, weight: 5 },
-    { name: '1000 chips', type: LuckyWheelRewardType.chips, amount: 1000, weight: 5 },
     { name: '500 chips', type: LuckyWheelRewardType.chips, amount: 500, weight: 17 },
     { name: 'Loot chest', type: LuckyWheelRewardType.chest, quality: LootboxQuality.Basic, weight: 1 },
     { name: '500 chips', type: LuckyWheelRewardType.chips, amount: 500, weight: 17 },
-    { name: '1000 chips', type: LuckyWheelRewardType.chips, amount: 1000, weight: 5 },
     { name: '1500 chips', type: LuckyWheelRewardType.chips, amount: 1500, weight: 5 },
     { name: '2000 chips', type: LuckyWheelRewardType.chips, amount: 2000, weight: 5 },
     { name: '2500 chips', type: LuckyWheelRewardType.chips, amount: 2500, weight: 5 },
     { name: '3000 chips', type: LuckyWheelRewardType.chips, amount: 3000, weight: 5 },
-    { name: '4000 chips', type: LuckyWheelRewardType.chips, amount: 4000, weight: 5 },
-    { name: '5000 chips', type: LuckyWheelRewardType.chips, amount: 5000, weight: 5 },
+    { name: '3500 chips', type: LuckyWheelRewardType.chips, amount: 3500, weight: 5 },
+    { name: '4500 chips', type: LuckyWheelRewardType.chips, amount: 4500, weight: 5 },
+    { name: '5500 chips', type: LuckyWheelRewardType.chips, amount: 5500, weight: 5 },
 ]
 
 const basicLootPack: ILootbox = {

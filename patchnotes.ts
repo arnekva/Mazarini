@@ -16,7 +16,7 @@ export class PatchNotes extends AbstractCommands {
         super(client)
     }
 
-    public static readonly currentVersion = '37.1.3'
+    public static readonly currentVersion = '38.0.0'
 
     static getCurrentPatchNotes() {
         const container = new SimpleContainer()
@@ -25,7 +25,10 @@ export class PatchNotes extends AbstractCommands {
 
         container.addComponent(text1, 'header')
 
-        const text = new TextDisplayBuilder().setContent(['* Deal or No Deal: banken tilbyr nå en effekt i stedet for chips 50% av gangene (før 10% i appen)'].join('\n'))
+        const text = new TextDisplayBuilder().setContent([
+            '* ny loot serie? wtf? og ingen shrinklootflation? (joda litt)',
+            '\n* du kan nå gjør "/recap loot" for å henta rewards du ikkjke har rørt',
+        ].join('\n'))
         container.addSeparator()
         container.addComponent(text, 'currentPatchNotes')
 

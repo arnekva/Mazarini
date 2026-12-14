@@ -980,7 +980,9 @@ export class LootboxCommands extends AbstractCommands {
         const optionList: any = interaction.options
         const input = optionList.getFocused().toLowerCase()
         interaction.respond(
-            filteredSeries.filter((series) => series.name.toLowerCase().includes(input)).map((series) => ({ name: series.name, value: series.name }))
+            filteredSeries
+                .filter((series) => `${series.name} ${series.displayName ?? ''}`.toLowerCase().includes(input))
+                .map((series) => ({ name: series.displayName ?? series.name, value: series.name }))
         )
     }
 

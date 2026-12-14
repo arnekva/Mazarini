@@ -100,17 +100,19 @@ export class LootRevealGenerator {
         const lines = this.wrapName(displayName)
         const hasNamecard = fs.existsSync(this.namecardFile(item, 'wreath.png'))
         // The wreath sits at the top with the motive in the space below it (only its soft lower edge overlaps).
-        // The plain band goes across the bottom, over the motive.
+        // The plain band goes across the bottom, with the motive standing on it above the name.
         const plate = hasNamecard
             ? await this.buildWreathPlate(item, lines, width)
             : await this.buildNameplate(item, lines, width, Math.round(height * (lines.length > 1 ? 0.3 : 0.2)))
         const plateInfo = await sharp(plate).metadata()
-        const motiveSpace = hasNamecard ? height - Math.round(plateInfo.height * 0.82) : Math.round(height * 0.86)
+        // the band's glow fades out at its top and bottom (15% each) - the motive may stand on that faded edge
+        const bandTop = hasNamecard ? height : height - Math.round(plateInfo.height * 0.85)
+        const motiveSpace = hasNamecard ? height - Math.round(plateInfo.height * 0.82) : bandTop - Math.round(height * 0.04)
         const itemImage = await sharp(motive)
             .trim({ threshold: 1 })
             .resize({ width: Math.round(width * 0.9), height: motiveSpace, fit: 'inside' })
             .toBuffer({ resolveWithObject: true })
-        const itemTop = height - itemImage.info.height
+        const itemTop = bandTop - itemImage.info.height
         const itemLeft = Math.round((width - itemImage.info.width) / 2)
         const halo = this.buildHalo(item, width, height, {
             x: itemLeft + itemImage.info.width / 2,

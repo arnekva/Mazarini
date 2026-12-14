@@ -48,12 +48,12 @@ export const moreOrLessValues = {
     otherwise: "legendary" as DondTier, // long, 120+: up to 100k
   },
   rewards: {
-    tier1: 400, // 1-10
-    tier2: 300, // 11-20
-    tier3: 250, // 21-30
-    tier4: 200, // 31-40
-    tier5: 150, // 41-50
-    tier6: 50, // 51+
+    tier1: 350, // 1-10
+    tier2: 250, // 11-20
+    tier3: 200, // 21-30
+    tier4: 150, // 31-40
+    tier5: 100, // 41-50
+    tier6: 0, // 51+
     completed: 1000, // flat bonus for completing the category the first time today
   },
 }
