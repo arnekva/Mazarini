@@ -236,15 +236,17 @@ export class LootboxCommands extends AbstractCommands {
 
     private async openAndRegisterLootChest(interaction: ChatInteraction | BtnInteraction, pendingChest?: IPendingChest) {
         const user = await this.client.database.getUser(interaction.user.id)
-        const quality = this.resolveLootQuality(interaction, pendingChest)
+        const requestedQuality = this.resolveLootQuality(interaction, pendingChest)
         const series = this.resolveLootSeries(user, interaction, pendingChest)
         const seriesObj = await this.getSeriesOrDefault(series)
+        // Special chests are rewards only - typing one into /loot chest must not get it for the price of a basic one
+        if (interaction.isChatInputCommand() && SpecialChests.isSpecial(requestedQuality))
+            return this.messageHelper.replyToInteraction(interaction, 'Den chesten kan ikke kjøpes', { ephemeral: true, hasBeenDefered: true })
+        // A Color chest is worthless in a series without colors (Mazarini Loot 2.0, LOTR) - it opens as an Elite chest there instead
+        const quality = requestedQuality === 'color' && !seriesObj.hasColor ? 'elite' : requestedQuality
 
         const box = await this.resolveLootbox(quality, false, true)
         if (!box) return this.messageHelper.replyToInteraction(interaction, `Fant ingen chest med kvalitet "${quality}". Prøv igjen.`, { hasBeenDefered: true })
-        // Special chests are rewards only - typing one into /loot chest must not get it for the price of a basic one
-        if (interaction.isChatInputCommand() && SpecialChests.isSpecial(quality))
-            return this.messageHelper.replyToInteraction(interaction, 'Den chesten kan ikke kjøpes', { ephemeral: true, hasBeenDefered: true })
         if (interaction.isChatInputCommand() && !this.checkBalanceAndTakeMoney(user, box, interaction, true)) return
         // A re-roll is the same chest, not a new one
         if (!pendingChest) {
