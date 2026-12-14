@@ -142,6 +142,7 @@ export namespace CommandBuilder {
         // CommandBuilder.createSlashCommand(CommandStorage.Kjevle, client)
         // CommandBuilder.createSlashCommand(CommandStorage.LootboxCommand, client) // /loot inventory bakgrunn + new art description
         CommandBuilder.createSlashCommand(CommandStorage.StatsCommand, client) // /stats bruker serie
+        CommandBuilder.createSlashCommand(CommandStorage.Recap, client) // /recap loot
         // CommandBuilder.deleteCommand('1025783112648642701', client)
         // CommandBuilder.createContextMenuCommand({ commandName: 'helg' }, client)
     }

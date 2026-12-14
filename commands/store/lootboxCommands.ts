@@ -9,6 +9,7 @@ import {
     MediaGalleryBuilder,
     MediaGalleryItemBuilder,
     Message,
+    MessageFlags,
 } from 'discord.js'
 import { AbstractCommands } from '../../Abstracts/AbstractCommand'
 import { ATCInteraction, BtnInteraction, ChatInteraction } from '../../Abstracts/MazariniInteraction'
@@ -23,6 +24,7 @@ import { InventoryArts } from '../../helpers/inventoryArts'
 import { HolderSwaps } from '../../helpers/holderSwaps'
 import type { LootRevealGenerator as LootRevealGeneratorType } from '../../helpers/lootRevealGenerator'
 import { LootStatsHelper } from '../../helpers/statsHelper'
+import { RewardTracker } from '../../helpers/rewardTracker'
 import {
     ILootbox,
     ILootSeries,
@@ -128,16 +130,27 @@ export class LootboxCommands extends AbstractCommands {
         this.newestSeries = series.sort((a, b) => new Date(b.added).getTime() - new Date(a.added).getTime())[0]
     }
 
-    static getLootRewardButton(userId: string, quality: string, type: LootType, customLabel?: string, series: string = ''): ActionRowBuilder<ButtonBuilder> {
-        return new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder({
-                custom_id: `OPEN_LOOT;${userId};${quality};${type};${series}`,
-                style: ButtonStyle.Primary,
-                label: customLabel || `Open loot ${type}`,
-                disabled: false,
-                type: 2,
-            })
-        )
+    /** `rewardId`: loot from a tracked /reward (see RewardTracker) - opening it is recorded there, so /recap loot can post the button again
+     * without it being opened twice. Without one, the button holds everything itself and works until it's clicked. */
+    static getLootRewardButton(
+        userId: string,
+        quality: string,
+        type: LootType,
+        customLabel?: string,
+        series: string = '',
+        rewardId?: string
+    ): ActionRowBuilder<ButtonBuilder> {
+        return new ActionRowBuilder<ButtonBuilder>().addComponents(LootboxCommands.getLootRewardButtonComponent(userId, quality, type, customLabel, series, rewardId))
+    }
+
+    static getLootRewardButtonComponent(userId: string, quality: string, type: LootType, customLabel?: string, series: string = '', rewardId?: string): ButtonBuilder {
+        return new ButtonBuilder({
+            custom_id: `OPEN_LOOT;${userId};${quality};${type};${series}${rewardId ? `;${rewardId}` : ''}`,
+            style: ButtonStyle.Primary,
+            label: customLabel || `Open loot ${type}`,
+            disabled: false,
+            type: 2,
+        })
     }
 
     private async openLootFromButton(interaction: BtnInteraction) {
@@ -146,11 +159,24 @@ export class LootboxCommands extends AbstractCommands {
         const lootboxOwnerId = interaction.customId.split(';')[1]
         if (interaction.user.id === lootboxOwnerId) {
             const type = interaction.customId.split(';')[3]
-            // Only remove the clicked button's row, so a message with several loot buttons (e.g. julekalender 24. desember) keeps the rest
-            const remainingRows = interaction.message.components.filter(
-                (row) => !('components' in row) || !row.components.some((component) => 'customId' in component && component.customId === interaction.customId)
-            )
-            interaction.message.edit({ components: remainingRows, content: `${type} er åpnet.` })
+            const rewardId = interaction.customId.split(';')[5]
+            if (rewardId) {
+                // The same button can be in #loot and in a /recap loot message - whichever is clicked first opens it
+                const reward = RewardTracker.get(rewardId)
+                if (reward?.claims?.[interaction.user.id] !== 'claimed') {
+                    const why = reward ? 'Du har allerede åpnet denne.' : `Denne er utløpt - rewards kan åpnes i ${GameValues.rewards.trackedDays} dager.`
+                    return this.messageHelper.replyToInteraction(interaction, why, { ephemeral: true, hasBeenDefered: true })
+                }
+                RewardTracker.setClaim(rewardId, interaction.user.id, 'done')
+            }
+            // Only remove the clicked button's row, so a message with several loot buttons (e.g. julekalender 24. desember) keeps the rest.
+            // A /recap loot message is a Components V2 message, which can't take `content` - its button just says it's opened if clicked again.
+            if (!interaction.message.flags.has(MessageFlags.IsComponentsV2)) {
+                const remainingRows = interaction.message.components.filter(
+                    (row) => !('components' in row) || !row.components.some((component) => 'customId' in component && component.customId === interaction.customId)
+                )
+                interaction.message.edit({ components: remainingRows, content: `${type} er åpnet.` }).catch(() => undefined)
+            }
             if (type === 'box') await this.openAndRegisterLootbox(interaction)
             else if (type === 'chest') await this.openAndRegisterLootChest(interaction)
             else if (type === 'pack') await this.openAndRegisterLootPack(interaction)

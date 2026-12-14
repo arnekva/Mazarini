@@ -40,6 +40,7 @@ import { LootboxCommands } from '../commands/store/lootboxCommands'
 import { TestCommands } from '../commands/test/testCommands'
 import { TextCommands } from '../commands/textCommands'
 import { LinkCommands } from '../commands/user/linkCommands'
+import { RecapCommands } from '../commands/user/recapCommands'
 import { UserCommands } from '../commands/user/userCommands'
 import { Weather } from '../commands/weatherCommands'
 import { IInteractionCommand, IInteractionElement } from '../interfaces/interactionInterface'
@@ -89,6 +90,7 @@ export class Commands {
     private luckywheel: LuckyWheel
     ccgCommands: CCGCommands
     private deckCommands: DeckCommands
+    private recapCommands: RecapCommands
 
     allTextCommands: Map<string, IInteractionCommand<ChatInteraction>>
     allModalCommands: Map<string, IInteractionCommand<ModalInteraction>>
@@ -137,6 +139,7 @@ export class Commands {
         this.luckywheel = new LuckyWheel(this.client)
         this.ccgCommands = new CCGCommands(this.client)
         this.deckCommands = new DeckCommands(this.client)
+        this.recapCommands = new RecapCommands(this.client)
 
         this.allTextCommands = this.buildMap(this.getAllTextCommands())
         this.allModalCommands = this.buildMap(this.getAllModalCommands())

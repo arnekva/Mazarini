@@ -170,6 +170,14 @@ export type GameValuesType = {
     misc: {
         idJokeReward: number
     }
+    /** Shared /reward rewards, kept so /recap loot can list the ones someone hasn't claimed or opened yet - see RewardTracker */
+    rewards: {
+        /** A shared reward is no longer tracked once all of these have it (claimed, and opened if it's loot). Keep in step with
+         * DEFAULT_GIFT_RECIPIENTS in activities/src/lib/dailyGift.ts. */
+        mainUsers: string[]
+        /** Days a reward stays tracked at most. Its claim and Open loot buttons stop working after that. */
+        trackedDays: number
+    }
     ccg: {
         trade: {
             values: {
@@ -459,6 +467,10 @@ export const GameValues: GameValuesType = {
     },
     misc: {
         idJokeReward: 1000,
+    },
+    rewards: {
+        mainUsers: ['397429060898390016', '245607554254766081', '293489109048229888', '715963046861865091', '239154365443604480'],
+        trackedDays: 4,
     },
     ccg: {
         trade: {

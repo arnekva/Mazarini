@@ -24,6 +24,7 @@ import { pantelotterietCommand } from './commandStorage/pantelotteriet'
 import { pickpocketCommand } from './commandStorage/pickpocket'
 import { pointerbrothersCommand } from './commandStorage/pointerbrothers'
 import { pollCommand } from './commandStorage/poll'
+import { recapCommand } from './commandStorage/recap'
 import { redactedCommand } from './commandStorage/redacted'
 import { refreshCommand } from './commandStorage/refresh'
 import { rewardCommand } from './commandStorage/reward'
@@ -86,4 +87,5 @@ export namespace CommandStorage {
     export const Vaermelding = vaermeldingCommand
     export const Admin = adminCommand
     export const Kjevle = kjevleCommand
+    export const Recap = recapCommand
 }
