@@ -1,6 +1,5 @@
 import {
     ActionRowBuilder,
-    APIEmbedField,
     ButtonBuilder,
     ButtonStyle,
     EmbedBuilder,
@@ -523,68 +522,54 @@ export class MoreOrLess extends AbstractCommands {
         return games
     }
 
-    /** The day's results for every category, in one grid: a row per player - name | short category | long category. Inline fields go
-     * three to a row, and Discord makes each row as tall as its tallest cell, so the columns line up however many lines a cell has.
-     * An embed holds 25 fields, so 8 players per embed - more players spill over into more embeds in the same message. */
+    /** The day's results, one ranked list per category - a line per player: "1. name – first | second | best | attempts".
+     * Plain lines rather than inline fields, which stack into one long column on mobile. Before 18:00 first/second/attempts are hidden,
+     * so a line is just the best attempt. */
     private async buildResultsEmbeds(storage: MazariniStorage, resolveUsername: (userId: string) => string, includeEntryCounter = true): Promise<EmbedBuilder[]> {
         const slots = MoreOrLess.slots()
         const twoCategories = slots.length > 1
         const games = await this.currentGames(storage)
         const shouldReveal = DateUtils.isTimeOfDayAfter(18) || DateUtils.isTimeOfDayBefore(5)
+        const users = await this.database.getAllUsers()
 
-        const best = (stats?: IMoreOrLessStats) => Math.max(stats?.firstAttempt ?? 0, stats?.secondAttempt ?? 0)
-        const users = (await this.database.getAllUsers()).filter((user) => slots.some((slot) => user.dailyGameStats?.[MoreOrLess.statsKey(slot)]?.attempted))
-        if (shouldReveal) {
-            const total = (user: MazariniUser) => slots.reduce((sum, slot) => sum + best(user.dailyGameStats?.[MoreOrLess.statsKey(slot)]), 0)
-            users.sort((a, b) => total(b) - total(a))
-        }
-
-        const cell = (stats: IMoreOrLessStats | undefined, game: IMoreOrLess | undefined) => {
-            if (!stats?.attempted) return '-# Ikke spilt'
-            const first = stats.firstAttempt
-            const second = stats.secondAttempt ?? undefined
-            const boldFirst = (first ?? 0) > (second ?? 0)
-            const show = (value: number | undefined, bold: boolean) => (value === undefined ? 'Ikke spilt' : bold ? `**${value}**` : `${value}`)
+        // The same order the prize goes by: best of first/second, then best attempt overall
+        const topOfTwo = (stats: IMoreOrLessStats) => Math.max(stats.firstAttempt ?? 0, stats.secondAttempt ?? 0)
+        const line = (user: MazariniUser, stats: IMoreOrLessStats, game: IMoreOrLess | undefined, rank: number) => {
             const numAttempts = stats.numAttempts ?? 0
             const showEntryCounter = includeEntryCounter && numAttempts >= 2 && !!game?.totalEntries
-            return (
-                `Første: ${shouldReveal ? show(first, boldFirst) : 'Skjult'}` +
-                `\nAndre: ${shouldReveal ? show(second, !boldFirst) : 'Skjult'}` +
-                `\nBeste: ${stats.bestAttempt ?? 0}${showEntryCounter ? `/${game.totalEntries}` : ''}` +
-                `\nForsøk: ${shouldReveal ? numAttempts : 'Skjult'}`
-            )
+            const best = `${stats.bestAttempt ?? 0}${showEntryCounter ? `/${game.totalEntries}` : ''}`
+            if (!shouldReveal) return `${rank}. ${resolveUsername(user.id)} – beste ${best}`
+            const first = stats.firstAttempt ?? 0
+            const second = stats.secondAttempt
+            // the attempt that counts for the prize is bold
+            const hasSecond = second !== undefined && second !== null
+            const firstCounts = !hasSecond || first >= second
+            const show = (value: number | undefined | null, bold: boolean) => (value === undefined || value === null ? '–' : bold ? `**${value}**` : `${value}`)
+            return `${rank}. ${resolveUsername(user.id)} – ${show(first, firstCounts)} | ${show(second, !firstCounts)} | ${best} | ${numAttempts}`
         }
 
-        const zws = '\u200b'
-        const rows: APIEmbedField[][] = users.map((user, i) => [
-            { name: resolveUsername(user.id), value: zws, inline: true },
-            ...slots.map((slot) => ({
-                name: i === 0 && twoCategories ? MoreOrLess.slotShortName(slot) : zws,
-                value: cell(user.dailyGameStats?.[MoreOrLess.statsKey(slot)], games[slot]),
-                inline: true,
-            })),
-            // Pads a single category's row to three, or the next player would slide up into the empty third column
-            ...(twoCategories ? [] : [{ name: zws, value: zws, inline: true }]),
-        ])
+        const sections = slots.map((slot) => {
+            const game = games[slot]
+            const played = users
+                .map((user) => ({ user, stats: user.dailyGameStats?.[MoreOrLess.statsKey(slot)] }))
+                .filter((p): p is { user: MazariniUser; stats: IMoreOrLessStats } => !!p.stats?.attempted)
+                .sort((a, b) =>
+                    shouldReveal
+                        ? topOfTwo(b.stats) - topOfTwo(a.stats) || (b.stats.bestAttempt ?? 0) - (a.stats.bestAttempt ?? 0)
+                        : (b.stats.bestAttempt ?? 0) - (a.stats.bestAttempt ?? 0)
+                )
+            const header = `**${twoCategories ? `${MoreOrLess.slotShortName(slot)}: ` : ''}${game?.title ?? 'Ingen kategori'}**`
+            const lines = played.length > 0 ? played.map((p, i) => line(p.user, p.stats, game, i + 1)) : ['-# Ingen har spilt ennå.']
+            return [header, ...lines].join('\n')
+        })
 
-        const categories = slots.map((slot) => `${twoCategories ? `**${MoreOrLess.slotLabel(slot)}:** ` : ''}${games[slot]?.title ?? 'Ingen kategori'}`)
-        const first = new EmbedBuilder()
-            .setTitle('Dagens More or Less-resultater')
-            .setDescription(categories.join('\n') + (users.length === 0 ? '\n\nIngen har spilt ennå.' : ''))
+        const legend = shouldReveal ? '-# 1. forsøk | 2. forsøk | beste | antall forsøk' : '-# Forsøkene vises kl. 18'
+        const embed = new EmbedBuilder().setTitle('More or Less – i dag').setDescription([legend, ...sections].join('\n\n'))
         if (!twoCategories && games.short?.image) {
             const imageUrl = `https://api.moreorless.io/img/${games.short.image}_512.jpg`
-            if (await FetchUtils.checkImageUrl(imageUrl)) first.setThumbnail(imageUrl)
+            if (await FetchUtils.checkImageUrl(imageUrl)) embed.setThumbnail(imageUrl)
         }
-
-        const playersPerEmbed = 8
-        const embeds = [first]
-        for (let i = 0; i < rows.length; i += playersPerEmbed) {
-            const embed = i === 0 ? first : new EmbedBuilder()
-            embed.addFields(rows.slice(i, i + playersPerEmbed).flat())
-            if (i > 0) embeds.push(embed)
-        }
-        // A message holds 10 embeds, and the vote header needs one of them
-        return embeds.slice(0, 9)
+        return [embed]
     }
 
     private async revealResults(interaction: ChatInteraction) {
@@ -595,48 +580,31 @@ export class MoreOrLess extends AbstractCommands {
 
     private resolveUsername = (userId: string) => UserUtils.findUserById(userId, this.client)?.username ?? 'Ukjent'
 
-    /** Two rows per category: the vote buttons, then the blacklist buttons. Both categories' rows together stay within a message's 5 rows. */
+    /** One row of vote buttons per category - blue for the short one, green for the long one so the two are easy to tell apart.
+     * Blacklisting is voted on in the 05:00 message (the ban buttons), not here. */
     private buildVoteButtonRows(vote: IMoreOrLessVote, slot: MolSlot, locked = false): ActionRowBuilder<ButtonBuilder>[] {
         const counts: { [key: string]: number } = {}
         Object.values(vote.votes ?? {}).forEach((choice) => {
             counts[choice] = (counts[choice] ?? 0) + 1
         })
-        const totalVoters = Object.keys(vote.votes ?? {}).length
-
-        const blacklistCounts: { [key: string]: number } = {}
-        Object.values(vote.blacklistVotes ?? {}).forEach((slugs) => {
-            slugs.forEach((slug) => {
-                blacklistCounts[slug] = (blacklistCounts[slug] ?? 0) + 1
-            })
-        })
 
         const prefix = GameValues.moreOrLess.twoMOLCategories ? `${MoreOrLess.slotShortName(slot)}: ` : ''
+        const style = slot === 'long' ? ButtonStyle.Success : ButtonStyle.Primary
         const voteRow = new ActionRowBuilder<ButtonBuilder>()
-        const blacklistRow = new ActionRowBuilder<ButtonBuilder>()
         vote.candidates.forEach((candidate, i) => {
-            // the 3rd candidate is kept as a surprise pick, so its name is hidden - and since no one knows what it is, it can't be voted to be blacklisted either
+            // the 3rd candidate is kept as a surprise pick, so its name is hidden
             const isMystery = i === 2
             voteRow.addComponents(
                 new ButtonBuilder({
                     custom_id: `MORE_OR_LESS_VOTE;${candidate.slug}${MoreOrLess.slotTag(slot)}`,
-                    style: ButtonStyle.Primary,
+                    style,
                     label: `${prefix}${isMystery ? 'Mysteriekategori' : MoreOrLess.buttonTitle(candidate.title)} (${counts[candidate.slug] ?? 0})`,
                     disabled: locked,
                     type: 2,
                 })
             )
-            if (isMystery) return
-            blacklistRow.addComponents(
-                new ButtonBuilder({
-                    custom_id: `MORE_OR_LESS_BLACKLIST;${candidate.slug}${MoreOrLess.slotTag(slot)}`,
-                    style: ButtonStyle.Danger,
-                    label: `Blacklist ${MoreOrLess.buttonTitle(candidate.title)} (${blacklistCounts[candidate.slug] ?? 0}/${totalVoters})`,
-                    disabled: locked,
-                    type: 2,
-                })
-            )
         })
-        return blacklistRow.components.length > 0 ? [voteRow, blacklistRow] : [voteRow]
+        return [voteRow]
     }
 
     /** The whole 18:00 message: the results grid, then a "## Morgendagens kategori" header with every category's vote buttons below it.

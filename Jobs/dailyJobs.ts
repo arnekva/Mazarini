@@ -19,7 +19,8 @@ import { UserUtils } from '../utils/userUtils'
 /** What closing one More or Less category produced, for the shared 05:00 message. */
 interface MolCategorySummary {
     slot: MolSlot
-    /** Yesterday's winners (or why there were none) */
+    yesterdayTitle: string
+    /** Yesterday's winners and their prize (or why there were none), plus any category that was just blacklisted */
     description: string
     /** Each player's best of first/second attempt yesterday, by user id */
     scores: Record<string, number>
@@ -453,16 +454,15 @@ export class DailyJobs {
         const previous = game ? (oldPrevious.includes(game.slug) ? [] : [...oldPrevious]) : oldPrevious
         if (game) previous.push(game.slug)
         const yesterdayTitle = state.current?.title ?? 'ukjent'
-        let description = `Ingen forsøk ble gjort på gårsdagens tema *${yesterdayTitle}*.`
+        const { bestAttempt: prizeChips, bestAttemptShards: prizeShards } = GameValues.moreOrLess.rewards
+        let description = '-# Ingen spilte.'
         if (usersWithStats.length === 1) {
-            description = `Bare 1 spiller spilte gårsdagens *${yesterdayTitle}*, ingen premie deles ut.`
+            description = '-# Bare 1 spiller - ingen premie.'
         } else if (usersWithStats.length > 1) {
-            description = `Gratulerer til gårsdagens vinner${chestWinners.length > 1 ? 'e' : ''} for beste første forsøk på *${yesterdayTitle}*, ${chestWinners.join(
-                ' og '
-            )}, som vinner ${GameValues.moreOrLess.rewards.bestAttempt} chips og ${GameValues.moreOrLess.rewards.bestAttemptShards} shards!`
+            description = `🏆 ${chestWinners.join(' og ')} (+${prizeChips} chips${prizeShards > 0 ? `, +${prizeShards} shards` : ''})`
         }
         if (blacklistedTitles.length > 0) {
-            description += `\nAlle stemmer gikk til å blackliste kategorien${blacklistedTitles.length > 1 ? 'e' : ''} ${blacklistedTitles.join(', ')}, som nå er fjernet for godt.`
+            description += `\n-# Blacklistet for godt: ${blacklistedTitles.join(', ')}`
         }
         const scores: Record<string, number> = {}
         usersWithStats.forEach((user) => {
@@ -479,7 +479,7 @@ export class DailyJobs {
                 : null
 
         const chosenBy = state.forcedNext ? state.forcedNextBy : undefined
-        const summary: MolCategorySummary = { slot, description, scores, todayTitle: game?.title ?? 'ukjent', chosenById: chosenBy?.id, banVote }
+        const summary: MolCategorySummary = { slot, yesterdayTitle, description, scores, todayTitle: game?.title ?? 'ukjent', chosenById: chosenBy?.id, banVote }
 
         const updates: Record<string, unknown> = MoreOrLess.slotUpdates(slot, {
             current: game,
@@ -502,30 +502,20 @@ export class DailyJobs {
         return { blacklist, updates, summary }
     }
 
-    /** The 05:00 message: yesterday's winners and today's category for every category, a score grid - player | short category | long
-     * category, a column per field so the rows line up - and every category's ban button together at the bottom. */
+    /** The 05:00 message: for each of yesterday's categories, a ranked list of everyone's best score and the winner, then today's categories,
+     * and every category's ban button together at the bottom. Plain lines rather than inline fields - those stack into one column on mobile. */
     private sendMoreOrLessSummary(summaries: MolCategorySummary[]) {
         const twoCategories = summaries.length > 1
-        const label = (slot: MolSlot) => MoreOrLess.slotLabel(slot)
+        const name = (id: string) => UserUtils.findUserById(id, this.client)?.username ?? 'Ukjent'
         const description = summaries
-            .map((s) => (twoCategories ? `**${label(s.slot)}**\n${s.description}` : s.description))
+            .map((s) => {
+                const ranked = Object.entries(s.scores).sort(([, a], [, b]) => b - a)
+                const lines = ranked.map(([id, score], i) => `${i + 1}. ${name(id)} – ${score}`)
+                const header = `**${twoCategories ? `${MoreOrLess.slotShortName(s.slot)}: ` : ''}${s.yesterdayTitle}**`
+                return [header, ...lines, s.description].join('\n')
+            })
             .join('\n\n')
-        const embed = EmbedUtils.createSimpleEmbed('More or Less', description)
-
-        const playerIds = [...new Set(summaries.flatMap((s) => Object.keys(s.scores)))]
-        const total = (id: string) => summaries.reduce((sum, s) => sum + (s.scores[id] ?? 0), 0)
-        playerIds.sort((a, b) => total(b) - total(a))
-        if (playerIds.length > 0) {
-            const name = (id: string) => UserUtils.findUserById(id, this.client)?.username ?? 'Ukjent'
-            embed.addFields(
-                { name: 'Spiller', value: playerIds.map(name).join('\n'), inline: true },
-                ...summaries.map((s) => ({
-                    name: twoCategories ? MoreOrLess.slotShortName(s.slot) : 'Resultat',
-                    value: playerIds.map((id) => (s.scores[id] !== undefined ? `${s.scores[id]}` : '–')).join('\n'),
-                    inline: true,
-                }))
-            )
-        }
+        const embed = EmbedUtils.createSimpleEmbed('More or Less – i går', description)
 
         const today = summaries.map(
             (s) =>
